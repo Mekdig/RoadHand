@@ -88,7 +88,7 @@ export function TasksTab() {
 
       {isOwner && people.length > 0 && dispatchers.length === 0 && (
         <p className="notice">
-          There are no dispatchers in your carrier yet. Once dispatchers are added, you can assign them tasks here.
+          There are no dispatchers in your carrier yet. Invite them from the Team tab, then assign them tasks here.
         </p>
       )}
 

@@ -1,13 +1,28 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { errorMessage, supabase } from '../lib/supabase'
+import { fetchInvite, inviteLink, type InviteInfo } from '../lib/invite'
 
-export function SignIn() {
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin')
+export function SignIn({ inviteToken }: { inviteToken: string | null }) {
+  const [invite, setInvite] = useState<InviteInfo | null>(null)
+  const [mode, setMode] = useState<'signin' | 'signup'>(inviteToken ? 'signup' : 'signin')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!inviteToken) return
+    let active = true
+    fetchInvite(inviteToken).then((inv) => {
+      if (!active || !inv) return
+      setInvite(inv)
+      if (inv.status === 'Pending' && !inv.expired) setEmail(inv.email)
+    })
+    return () => {
+      active = false
+    }
+  }, [inviteToken])
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -19,7 +34,12 @@ export function SignIn() {
         const { error } = await supabase.auth.signInWithPassword({ email, password })
         if (error) throw error
       } else {
-        const { data, error } = await supabase.auth.signUp({ email, password })
+        const { data, error } = await supabase.auth.signUp({
+          email,
+          password,
+          // Keep the invite through the email-confirmation round trip
+          options: { emailRedirectTo: inviteToken ? inviteLink(inviteToken) : window.location.origin },
+        })
         if (error) throw error
         if (!data.session) setNotice('Check your email to confirm your account, then sign in.')
       }
@@ -30,11 +50,26 @@ export function SignIn() {
     }
   }
 
+  const liveInvite = invite && invite.status === 'Pending' && !invite.expired
+
   return (
     <div className="auth-page">
       <form className="card auth-card" onSubmit={submit}>
         <h1 className="brand">RoadHand</h1>
-        <p className="muted">{mode === 'signin' ? 'Sign in to your carrier' : 'Create your account'}</p>
+
+        {liveInvite ? (
+          <p className="notice">
+            You've been invited to join <strong>{invite.carrier_name}</strong> as a {invite.role}. Create an account
+            with <strong>{invite.email}</strong> to accept.
+          </p>
+        ) : invite ? (
+          <p className="error">
+            This invite link {invite.expired ? 'has expired' : `was already ${invite.status.toLowerCase()}`}. Ask your
+            carrier owner for a new one.
+          </p>
+        ) : (
+          <p className="muted">{mode === 'signin' ? 'Sign in to your carrier' : 'Create your account'}</p>
+        )}
 
         <label>
           Email

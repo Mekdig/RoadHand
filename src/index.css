@@ -133,3 +133,15 @@ button.small { padding: 0.3rem 0.65rem; font-size: 0.85rem; }
   .task-actions { justify-content: flex-start; }
   .topbar-right { margin-left: 0; width: 100%; justify-content: space-between; }
 }
+
+/* Team */
+.team { display: flex; flex-direction: column; gap: 1.25rem; }
+.team > div > p { margin: 0.25rem 0 0; }
+.invite-form { padding: 1.1rem; display: flex; flex-direction: column; gap: 0.75rem; }
+.invite-form h2 { margin: 0; }
+.invite-created p { margin: 0 0 0.5rem; }
+.link-row { display: flex; gap: 0.5rem; }
+.link-row input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85rem; }
+.people { list-style: none; margin: 0.5rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+.person { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 0.7rem 1rem; }
+.small-text { font-size: 0.82rem; margin-top: 0.15rem; }
