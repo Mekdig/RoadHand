@@ -1,9 +1,10 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { supabase, errorMessage } from '../lib/supabase'
 import { useLive } from '../lib/useLive'
 import { fmtDateTime, inRange, type DateRange } from '../lib/format'
 import { openDoc, uploadLoadDoc } from '../lib/docs'
 import { inviteLink } from '../lib/invite'
+import { GUESS_LABELS, parseRateCon, pdfLines, type RateConGuess } from '../lib/ratecon'
 import {
   LOAD_FLOW,
   type Driver,
@@ -143,15 +144,58 @@ export function RateCons() {
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<string | null>(null)
   const [draft, setDraft] = useState<LoadDraft>(() => emptyDraft(me.id))
+  const draftRef = useRef(draft)
+  useEffect(() => {
+    draftRef.current = draft
+  }, [draft])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [created, setCreated] = useState<Load | null>(null)
+
+  const [reading, setReading] = useState<'idle' | 'reading' | 'done' | 'notext'>('idle')
+  const [filled, setFilled] = useState<string[]>([])
+  const [guessed, setGuessed] = useState<RateConGuess>({})
 
   function choose(f: File | null, keepNotice = false) {
     if (preview) URL.revokeObjectURL(preview)
     setFile(f)
     setPreview(f ? URL.createObjectURL(f) : null)
+    // Clear values that came from the previous file (unless the user changed them)
+    setDraft((d) => {
+      const next = { ...d }
+      for (const [key, v] of Object.entries(guessed) as [keyof RateConGuess, string][]) if (next[key] === v) next[key] = '' as never
+      return next
+    })
+    setGuessed({})
+    setFilled([])
+    setReading('idle')
     if (!keepNotice) setCreated(null)
+    if (f) void autofill(f)
+  }
+
+  async function autofill(f: File) {
+    if (f.type !== 'application/pdf' && !f.name.toLowerCase().endsWith('.pdf')) {
+      setReading('notext')
+      return
+    }
+    setReading('reading')
+    try {
+      const lines = await pdfLines(f)
+      if (lines.join(' ').replace(/\s/g, '').length < 40) {
+        setReading('notext')
+        return
+      }
+      const guess = parseRateCon(lines)
+      const keys = (Object.keys(guess) as (keyof RateConGuess)[]).filter((key) => !String(draftRef.current[key] ?? '').trim())
+      const applied: RateConGuess = {}
+      for (const key of keys) applied[key] = guess[key]
+      setDraft((d) => ({ ...d, ...applied }))
+      setGuessed(applied)
+      setFilled(keys.map((key) => GUESS_LABELS[key]))
+      setReading('done')
+    } catch {
+      setReading('notext')
+    }
   }
 
   async function create(e: FormEvent) {
@@ -212,10 +256,23 @@ export function RateCons() {
                 Change file
               </button>
             </div>
-            <div className="note">
-              Copy the details from the document. Automatic reading of rate confirmations can be switched on once
-              an AI document service is connected.
-            </div>
+            {reading === 'reading' && <div className="note">Reading the document…</div>}
+            {reading === 'done' && filled.length > 0 && (
+              <div className="notice">
+                Filled in {filled.length} field{filled.length > 1 ? 's' : ''} from the document: {filled.join(', ')}.{' '}
+                <b>Check each one against the rate confirmation</b> before creating the load, and fill in anything
+                missing.
+              </div>
+            )}
+            {reading === 'done' && filled.length === 0 && (
+              <div className="note">Couldn't recognize any fields in this document. Fill them in from the preview.</div>
+            )}
+            {reading === 'notext' && (
+              <div className="note">
+                This file has no readable text (it's a scan or a photo), so the details can't be filled in
+                automatically. Copy them from the preview.
+              </div>
+            )}
             <LoadFields value={draft} onChange={setDraft} />
             {err && <p className="error">{err}</p>}
             <div className="actions">
