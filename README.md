@@ -26,6 +26,7 @@ All access rules are enforced in the database (row-level security), not just in 
 ## Office pages
 
 - **Status monitor** – loads by stage (Dispatched → At Pickup → Loaded → At Consignee → Empty), date filters, waiting requests
+- **Schedule** – week calendar: each driver's loads by day, where they are now, time off (home time, vacation, sick); hover a load for pickup/delivery details, click an empty day to mark a driver off
 - **Tasks** – owners assign tasks to dispatchers
 - **Load manager** – create, edit and search loads; each load has details, status history, documents, broker email thread and driver requests
 - **Rate confirmations** – upload a rate con, fill in the details beside it, create the load with the document attached
