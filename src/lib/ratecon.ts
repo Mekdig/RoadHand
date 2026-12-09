@@ -121,8 +121,14 @@ export function findTime(s: string): string | undefined {
 
 const CITY_STATE_ZIP = /([A-Za-z][A-Za-z .'-]+),?\s+([A-Z]{2})[ ,]+(\d{5})(?:-\d{4})?\b/
 const STREET = /^\d{1,6}\s+[A-Za-z0-9 .'#-]+$/
+/** The part of a line that looks like a street address (tables often put other columns on the same row). */
+const streetIn = (line: string) =>
+  line
+    .split(/\s{3,}|\t/)
+    .map((c) => c.trim())
+    .find((c) => STREET.test(c) && !/^\d+\s*(lbs?|miles?|mi)\b/i.test(c))
 
-const PICKUP = /\b(pick\s*-?\s*up|pu\s*#?\s*\d*|shipper|origin|load\s+at|stop\s*1\b|ship\s+from)\b/i
+const PICKUP = /\b(pick\s*-?\s*up|shipper|origin|load\s+at|stop\s*1\b|ship\s+from)\b/i
 const DELIVERY = /\b(deliver(y)?|drop(\s*off)?|consignee|receiver|destination|ship\s+to|stop\s*2\b)\b/i
 
 type Section = 'pickup' | 'delivery' | null
@@ -150,8 +156,10 @@ export function parseRateCon(rawLines: string[]): RateConGuess {
   g.broker_email = (brokerLine?.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/)?.[0] ?? emails.find((e) => !/no-?reply/i.test(e)))?.toLowerCase()
 
   // Broker name: "Broker: X" or a company-looking line near the top
+  const COMPANY = /\b(LLC|Inc\.?|Logistics|Freight|Transport(ation)?|Brokerage|Corp\.?|Co\.)/i
   g.broker =
     labelled(/\bbroker(?:\s+name)?\s*:\s*([^|]+?)(?:\s{2,}|$)/i) ??
+    lines.map((l) => l.match(/\(([^()]{3,60})\)/)?.[1]).find((c) => c && COMPANY.test(c) && !/carrier/i.test(c)) ??
     lines
       .slice(0, 10)
       .find((l) => /\b(LLC|Inc\.?|Logistics|Freight|Transport(ation)?|Brokerage|Corp\.?|Co\.)\b/i.test(l) && !/carrier/i.test(l) && l.length < 60)
@@ -197,9 +205,8 @@ export function parseRateCon(rawLines: string[]): RateConGuess {
     const csz = line.match(CITY_STATE_ZIP)
     if (csz && !slot.addr) {
       const before = line.slice(0, csz.index).replace(/^.*?(?:address|location|shipper|consignee|receiver|pick\s*-?\s*up|delivery|stop\s*\d)\s*:?\s*/i, '').trim()
-      const prev = lines[i - 1] ?? ''
       let street = /\d/.test(before) ? before.slice(before.search(/\d/)).replace(/,\s*$/, '') : ''
-      if (!street && STREET.test(prev.trim())) street = prev.trim()
+      if (!street) street = streetIn(lines[i - 1] ?? '') ?? ''
       const city = csz[1].replace(/^.*?(?:address|location)\s*:?\s*/i, '').trim()
       slot.addr = `${street ? street + ', ' : ''}${city}, ${csz[2]} ${csz[3]}`.replace(/\s+/g, ' ')
     }
@@ -213,8 +220,8 @@ export function parseRateCon(rawLines: string[]): RateConGuess {
     lines.forEach((l, i) => {
       const csz = l.match(CITY_STATE_ZIP)
       if (!csz) return
-      const prev = (lines[i - 1] ?? '').trim()
-      const street = STREET.test(prev) ? prev + ', ' : ''
+      const st = streetIn(lines[i - 1] ?? '')
+      const street = st ? st + ', ' : ''
       addrs.push(`${street}${csz[1].trim()}, ${csz[2]} ${csz[3]}`)
     })
     const unique = [...new Set(addrs)].filter((a) => a !== found.pickup.addr && a !== found.delivery.addr)
@@ -235,10 +242,23 @@ export function parseRateCon(rawLines: string[]): RateConGuess {
   if (w) g.weight = w[1].replace(/\.\d+$/, '')
 
   // Commodity
-  g.commodity = labelled(/\b(?:commodity|description|product|freight)\s*:\s*([^|]{2,60}?)(?:\s{2,}|\s+weight\b|$)/i)
+  g.commodity =
+    labelled(/^(?:commodity|product)\s*:?\s+([^|:]{2,60}?)(?:\s{2,}|\s+weight\b|$)/i) ??
+    labelled(/\b(?:commodity|description|product|freight)\s*:\s*([^|]{2,60}?)(?:\s{2,}|\s+weight\b|$)/i)
 
   // Dock / instructions
-  g.dock = labelled(/\b(?:dock|special\s+instructions|instructions|notes)\s*:\s*(.{3,200})$/i)
+  const HEADING = /^(stops?\b|pay items|carrier|shipper|consignee|pick\s*-?\s*up|deliver|total|rate|charges|terms|load confirmation terms|\d+\.\s)/i
+  const NOTE = /^(?:dock(?:\s+instructions)?|special\s+instructions|instructions|notes?(?!\s+(?:and|&)\b))\s*:?\s+(?=\S)/i
+  const noteAt = lines.findIndex((l) => NOTE.test(l))
+  if (noteAt >= 0) {
+    const parts = [lines[noteAt].replace(NOTE, '')]
+    for (let j = noteAt + 1; j < lines.length && j <= noteAt + 5 && !HEADING.test(lines[j]) && !/:\s*$/.test(lines[j]) && !/@|https?:\/\//.test(lines[j]); j++) {
+      parts.push(lines[j])
+    }
+    g.dock = parts.join(' ').replace(/\s+/g, ' ').trim().slice(0, 800)
+  } else {
+    g.dock = labelled(/\b(?:dock|special\s+instructions|instructions|notes)\s*:\s*(.{3,200})$/i)
+  }
 
   for (const k of Object.keys(g) as (keyof RateConGuess)[]) if (!g[k]) delete g[k]
   return g
