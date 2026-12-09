@@ -21,6 +21,7 @@ import {
 } from './office/pages1'
 import { AccessPanel, Activity, Chats, Reports, Settings, TimeClock } from './office/pages2'
 import { DriverApp } from './driver/DriverApp'
+import { Schedule } from './office/Schedule'
 import { Logo } from './ui/ui'
 import { ThemeSelect } from './ui/ThemeSelect'
 
@@ -35,6 +36,7 @@ interface Page {
 // Add new pages here. `roles` controls who sees the page.
 const PAGES: Page[] = [
   { id: 'monitor', label: 'Status monitor', group: 'Overview', roles: ['owner', 'dispatcher'], render: (go) => <StatusMonitor go={go} /> },
+  { id: 'schedule', label: 'Schedule', group: 'Overview', roles: ['owner', 'dispatcher'], render: () => <Schedule /> },
   { id: 'tasks', label: 'Tasks', group: 'Overview', roles: ['owner', 'dispatcher'], render: () => <TasksTab /> },
   { id: 'loads', label: 'Load manager', group: 'Loads', roles: ['owner', 'dispatcher'], render: () => <LoadManager /> },
   { id: 'ratecons', label: 'Rate confirmations', group: 'Loads', roles: ['owner', 'dispatcher'], render: () => <RateCons /> },

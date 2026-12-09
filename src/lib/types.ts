@@ -215,3 +215,18 @@ export interface OrgSettings {
   inbox_email: string | null
   notify_events: string[]
 }
+
+export const TIME_OFF_KINDS = ['Home time', 'Vacation', 'Sick', 'Other'] as const
+export type TimeOffKind = (typeof TIME_OFF_KINDS)[number]
+
+export interface DriverTimeOff {
+  id: string
+  org_id: string
+  driver_id: string
+  start_date: string
+  end_date: string
+  kind: TimeOffKind
+  note: string | null
+  created_by: string | null
+  created_at: string
+}
