@@ -1,3 +1,4 @@
+import { Logo } from '../ui/ui'
 import { useState, type FormEvent } from 'react'
 import { useAuth } from '../auth/AuthProvider'
 import { errorMessage, supabase } from '../lib/supabase'
@@ -29,7 +30,8 @@ export function CreateCarrier() {
   return (
     <div className="auth-page">
       <form className="card auth-card" onSubmit={submit}>
-        <h1 className="brand">Set up your carrier</h1>
+        <Logo />
+        <h1>Set up your carrier</h1>
         <p className="muted">
           Signed in as {session?.user.email}. If you were invited as a dispatcher or driver, ask your carrier owner to
           add you instead.

@@ -39,3 +39,179 @@ export interface Task {
 }
 
 export type TaskDraft = Pick<Task, 'title' | 'description' | 'assigned_to' | 'priority' | 'due_at'>
+
+export const LOAD_FLOW = ['Dispatched', 'At Pickup', 'Loaded', 'At Consignee', 'Empty'] as const
+export type LoadStatus = (typeof LOAD_FLOW)[number]
+
+export interface Load {
+  id: string
+  org_id: string
+  load_no: string
+  ref: string | null
+  broker: string | null
+  broker_email: string | null
+  driver_id: string
+  dispatcher_id: string
+  origin: string
+  dest: string
+  pickup_date: string | null
+  pickup_time: string | null
+  delivery_date: string | null
+  delivery_time: string | null
+  dock: string | null
+  commodity: string | null
+  weight: string | null
+  status: LoadStatus
+  created_at: string
+}
+
+export interface Driver {
+  id: string
+  org_id: string
+  profile_id: string | null
+  dispatcher_id: string
+  name: string
+  phone: string | null
+  email: string | null
+  truck: string | null
+  trailer: string | null
+  cdl: string | null
+  cdl_state: string | null
+  status: 'Active' | 'Inactive'
+  notes: string | null
+}
+
+export const DOC_TYPES = ['RC', 'BOL', 'POD', 'Other'] as const
+export type DocType = (typeof DOC_TYPES)[number]
+export const DOC_LABEL: Record<DocType, string> = {
+  RC: 'Rate confirmation',
+  BOL: 'Bill of lading (BOL)',
+  POD: 'Proof of delivery (POD)',
+  Other: 'Other',
+}
+
+export interface LoadDoc {
+  id: string
+  org_id: string
+  load_id: string
+  doc_type: DocType
+  filename: string
+  storage_path: string
+  uploaded_by: string | null
+  created_at: string
+}
+
+export const REQUEST_TYPES = ['Detention', 'Layover', 'Lumper', 'Other'] as const
+export type RequestType = (typeof REQUEST_TYPES)[number]
+
+export interface DriverRequest {
+  id: string
+  org_id: string
+  load_id: string
+  type: RequestType
+  note: string | null
+  status: 'Pending' | 'Seen'
+  by_driver: string | null
+  created_at: string
+}
+
+export interface EmailMessage {
+  id: string
+  org_id: string
+  load_id: string
+  direction: 'out' | 'in'
+  from_addr: string | null
+  to_addr: string | null
+  cc_owner: boolean
+  subject: string | null
+  body: string | null
+  attachments: string[]
+  is_read: boolean
+  sent_by: string | null
+  at: string
+}
+
+export interface StatusHistory {
+  id: number
+  load_id: string
+  status: LoadStatus
+  changed_by: string | null
+  on_behalf_of_driver: string | null
+  at: string
+}
+
+export interface Chat {
+  id: string
+  org_id: string
+  name: string
+  created_by: string | null
+}
+
+export interface ChatMessage {
+  id: number
+  chat_id: string
+  sender: string
+  body: string
+  at: string
+}
+
+export interface ClockEntry {
+  id: string
+  org_id: string
+  profile_id: string
+  in_at: string
+  in_lat: number | null
+  in_lng: number | null
+  in_label: string | null
+  out_at: string | null
+  out_lat: number | null
+  out_lng: number | null
+  out_label: string | null
+}
+
+export interface ClockEditRequest {
+  id: string
+  org_id: string
+  entry_id: string
+  requested_by: string
+  new_in_at: string | null
+  new_out_at: string | null
+  reason: string
+  status: 'Pending' | 'Approved' | 'Denied'
+  decided_by: string | null
+  decided_at: string | null
+  decision_note: string | null
+  created_at: string
+}
+
+export interface AccessGrant {
+  id: string
+  org_id: string
+  requester: string
+  target: string
+  status: 'Pending' | 'Approved' | 'Denied' | 'Revoked'
+  created_at: string
+}
+
+export interface AuditEntry {
+  id: number
+  org_id: string
+  actor: string | null
+  on_behalf_of_driver: string | null
+  action: string
+  at: string
+}
+
+export const NOTIFY_EVENTS = [
+  ['request', 'Accessory request from a driver'],
+  ['document', 'Document uploaded'],
+  ['delivered', 'Load delivered (Empty)'],
+  ['status', 'Any load status change'],
+] as const
+
+export interface OrgSettings {
+  org_id: string
+  cc_owner: boolean
+  inbox_email: string | null
+  notify_events: string[]
+}

@@ -3,27 +3,158 @@ import { AuthProvider, useAuth } from './auth/AuthProvider'
 import { SignIn } from './screens/SignIn'
 import { CreateCarrier } from './screens/CreateCarrier'
 import { JoinCarrier } from './screens/JoinCarrier'
-import { TeamTab } from './tabs/team/TeamTab'
 import { captureInviteToken, clearInviteToken } from './lib/invite'
-import { TasksTab } from './tabs/tasks/TasksTab'
+import { supabase } from './lib/supabase'
+import { useLive } from './lib/useLive'
 import type { Role } from './lib/types'
+import { TasksTab } from './tabs/tasks/TasksTab'
+import { TeamTab } from './tabs/team/TeamTab'
+import { OfficeProvider, useOffice } from './office/OfficeContext'
+import {
+  BrokerInbox,
+  DocumentHub,
+  Drivers,
+  LoadManager,
+  RateCons,
+  Requests,
+  StatusMonitor,
+} from './office/pages1'
+import { AccessPanel, Activity, Chats, Reports, Settings, TimeClock } from './office/pages2'
+import { DriverApp } from './driver/DriverApp'
+import { Logo } from './ui/ui'
+import { ThemeSelect } from './ui/ThemeSelect'
 
-interface TabDef {
+interface Page {
   id: string
   label: string
+  group: string
   roles: Role[]
-  render: () => ReactNode
+  render: (go: (id: string) => void) => ReactNode
 }
 
-// Add new tabs here. `roles` controls who sees the tab.
-const TABS: TabDef[] = [
-  { id: 'tasks', label: 'Tasks', roles: ['owner', 'dispatcher'], render: () => <TasksTab /> },
-  { id: 'team', label: 'Team', roles: ['owner'], render: () => <TeamTab /> },
+// Add new pages here. `roles` controls who sees the page.
+const PAGES: Page[] = [
+  { id: 'monitor', label: 'Status monitor', group: 'Overview', roles: ['owner', 'dispatcher'], render: (go) => <StatusMonitor go={go} /> },
+  { id: 'tasks', label: 'Tasks', group: 'Overview', roles: ['owner', 'dispatcher'], render: () => <TasksTab /> },
+  { id: 'loads', label: 'Load manager', group: 'Loads', roles: ['owner', 'dispatcher'], render: () => <LoadManager /> },
+  { id: 'ratecons', label: 'Rate confirmations', group: 'Loads', roles: ['owner', 'dispatcher'], render: () => <RateCons /> },
+  { id: 'docs', label: 'Document hub', group: 'Loads', roles: ['owner', 'dispatcher'], render: () => <DocumentHub /> },
+  { id: 'requests', label: 'Accessory requests', group: 'Loads', roles: ['owner', 'dispatcher'], render: () => <Requests /> },
+  { id: 'inbox', label: 'Broker emails', group: 'Loads', roles: ['owner', 'dispatcher'], render: () => <BrokerInbox /> },
+  { id: 'drivers', label: 'Drivers', group: 'People', roles: ['owner', 'dispatcher'], render: () => <Drivers /> },
+  { id: 'chats', label: 'Chats', group: 'People', roles: ['owner', 'dispatcher'], render: () => <Chats /> },
+  { id: 'clock', label: 'Time clock', group: 'People', roles: ['owner', 'dispatcher'], render: () => <TimeClock /> },
+  {
+    id: 'team',
+    label: 'Team',
+    group: 'People',
+    roles: ['owner', 'dispatcher'],
+    render: () => <TeamPage />,
+  },
+  { id: 'reports', label: 'Reports', group: 'Records', roles: ['owner', 'dispatcher'], render: () => <Reports /> },
+  { id: 'activity', label: 'Activity', group: 'Records', roles: ['owner', 'dispatcher'], render: () => <Activity /> },
+  { id: 'settings', label: 'Settings', group: 'Records', roles: ['owner', 'dispatcher'], render: () => <Settings /> },
 ]
 
-function Shell() {
-  const { loading, session, profile, org, signOut } = useAuth()
-  const [active, setActive] = useState('tasks')
+function TeamPage() {
+  const { isOwner } = useOffice()
+  return (
+    <div className="stack">
+      {isOwner ? <TeamTab /> : <h1>Team</h1>}
+      <AccessPanel />
+    </div>
+  )
+}
+
+function useBadges() {
+  const { scope } = useOffice()
+  const { rows: reqs } = useLive<{ id: string; load_id: string }>(['requests'], () =>
+    supabase.from('requests').select('id,load_id').eq('status', 'Pending'),
+  )
+  const { rows: mail } = useLive<{ id: string; load_id: string }>(['email_messages'], () =>
+    supabase.from('email_messages').select('id,load_id').eq('direction', 'in').eq('is_read', false),
+  )
+  const { rows: loads } = useLive<{ id: string; dispatcher_id: string }>(['loads'], () =>
+    supabase.from('loads').select('id,dispatcher_id'),
+  )
+  const mine = new Set(loads.filter((l) => !scope || l.dispatcher_id === scope).map((l) => l.id))
+  return {
+    requests: reqs.filter((r) => mine.has(r.load_id)).length,
+    inbox: mail.filter((m) => mine.has(m.load_id)).length,
+  } as Record<string, number>
+}
+
+function Office() {
+  const { me, viewAs, setViewAs, nameOf, actAs, setActAs, drivers } = useOffice()
+  const { org, signOut } = useAuth()
+  const [page, setPage] = useState('monitor')
+  const [menuOpen, setMenuOpen] = useState(false)
+  const badges = useBadges()
+  const pages = PAGES.filter((p) => p.roles.includes(me.role))
+  const current = pages.find((p) => p.id === page) ?? pages[0]
+  const groups = [...new Set(pages.map((p) => p.group))]
+  const go = (id: string) => {
+    setPage(id)
+    setMenuOpen(false)
+  }
+
+  const actingDriver = actAs ? drivers.find((d) => d.id === actAs) : undefined
+  if (actingDriver) return <DriverApp actingFor={actingDriver} onExit={() => setActAs(null)} />
+
+  return (
+    <div className="shell">
+      <aside className={menuOpen ? 'side open' : 'side'}>
+        <div className="row between">
+          <Logo />
+          <button className="small menu-btn" onClick={() => setMenuOpen(!menuOpen)} aria-expanded={menuOpen}>
+            Menu
+          </button>
+        </div>
+        <div className="who">
+          <div className="org">{org?.name}</div>
+          {me.name} · <span className="role-pill">{me.role}</span>
+        </div>
+        <nav className="nav">
+          {groups.map((g) => (
+            <div key={g} className="nav">
+              <div className="nav-group">{g}</div>
+              {pages
+                .filter((p) => p.group === g)
+                .map((p) => (
+                  <button key={p.id} className={p.id === current.id ? 'on' : ''} onClick={() => go(p.id)}>
+                    {p.label}
+                    {badges[p.id] ? <span className="badge">{badges[p.id]}</span> : null}
+                  </button>
+                ))}
+            </div>
+          ))}
+        </nav>
+        <div className="side-foot">
+          <ThemeSelect />
+          <button className="small" onClick={() => void signOut()}>
+            Sign out
+          </button>
+        </div>
+      </aside>
+      <main className="main">
+        {viewAs && (
+          <div className="banner">
+            <span>
+              Viewing <b>{nameOf(viewAs)}</b>'s portal (view only)
+            </span>
+            <button className="small" onClick={() => setViewAs(null)}>
+              Exit
+            </button>
+          </div>
+        )}
+        {current.render(go)}
+      </main>
+    </div>
+  )
+}
+
+function Root() {
+  const { loading, session, profile } = useAuth()
   const [inviteToken, setInviteToken] = useState(() => captureInviteToken())
 
   // Someone already in a carrier doesn't need a leftover invite
@@ -42,50 +173,18 @@ function Shell() {
     ) : (
       <CreateCarrier />
     )
-
-  const tabs = TABS.filter((t) => t.roles.includes(profile.role))
-  const current = tabs.find((t) => t.id === active) ?? tabs[0]
-
+  if (profile.role === 'driver') return <DriverApp />
   return (
-    <div className="app">
-      <header className="topbar">
-        <div className="topbar-left">
-          <span className="brand">RoadHand</span>
-          {org && <span className="org-name">{org.name}</span>}
-        </div>
-        <nav className="tabs" role="tablist">
-          {tabs.map((t) => (
-            <button
-              key={t.id}
-              role="tab"
-              aria-selected={t.id === current?.id}
-              className={t.id === current?.id ? 'tab active' : 'tab'}
-              onClick={() => setActive(t.id)}
-            >
-              {t.label}
-            </button>
-          ))}
-        </nav>
-        <div className="topbar-right">
-          <span className="who">
-            {profile.name} <span className="role-pill">{profile.role}</span>
-          </span>
-          <button className="ghost" onClick={() => void signOut()}>
-            Sign out
-          </button>
-        </div>
-      </header>
-      <main className="content">
-        {current ? current.render() : <p className="muted">There's nothing here for your role yet.</p>}
-      </main>
-    </div>
+    <OfficeProvider>
+      <Office />
+    </OfficeProvider>
   )
 }
 
 export default function App() {
   return (
     <AuthProvider>
-      <Shell />
+      <Root />
     </AuthProvider>
   )
 }
