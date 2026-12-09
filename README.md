@@ -15,27 +15,46 @@ Open the printed URL, create an account, and set up your carrier. The first user
 
 ## Roles
 
-| Role | Can do |
-| --- | --- |
-| Owner | Everything in their carrier, including assigning tasks to dispatchers |
-| Dispatcher | Manage their own drivers and loads; work tasks assigned to them |
-| Driver | See and update their own loads |
+| Role | Where they work | Can do |
+| --- | --- | --- |
+| Owner | Office (web) | Everything in their carrier: invite dispatchers, see every load and dispatcher, approve time corrections, company settings |
+| Dispatcher | Office (web) | Manage their own drivers and loads, email brokers, handle driver requests, clock hours, work assigned tasks |
+| Driver | Driver app (phone browser) | Follow their loads step by step, scan paperwork, send requests, chat; English, Amharic, Spanish or Arabic |
 
-All access rules are enforced in the database (RLS), not just the UI.
+All access rules are enforced in the database (row-level security), not just in the screens.
 
-## Tabs
+## Office pages
 
-- **Tasks** – Owners create tasks and assign them to dispatchers (title, details, priority, due date), filter by dispatcher, edit, cancel or delete. Dispatchers see only their tasks and move them Open → In Progress → Done. Updates appear live.
+- **Status monitor** – loads by stage (Dispatched → At Pickup → Loaded → At Consignee → Empty), date filters, waiting requests
+- **Tasks** – owners assign tasks to dispatchers
+- **Load manager** – create, edit and search loads; each load has details, status history, documents, broker email thread and driver requests
+- **Rate confirmations** – upload a rate con, fill in the details beside it, create the load with the document attached
+- **Document hub** – BOL / POD / RC files by load, send to broker
+- **Accessory requests** – detention, layover, lumper and other requests from drivers
+- **Broker emails** – one thread per load; emails open in your mail app (CC owner optional) and are logged for the team; broker replies can be logged
+- **Drivers** – roster, invite drivers to the app, **Driver view** to act for a driver (recorded on their behalf)
+- **Chats** – group chats the owner creates for dispatchers and drivers
+- **Time clock** – server-stamped clock in/out with optional location, correction requests the owner approves
+- **Team** – invite dispatchers; request/approve read-only access to another dispatcher's portal
+- **Reports** – loads for a date range, grouped by dispatcher or driver, download PDF or spreadsheet (CSV)
+- **Activity** – who did what and when
+- **Settings** (owner) – CC owner on broker emails, shared dispatch inbox, email notification choices
 
-- **Team** (owners) – Invite dispatchers by name and email. You get a link to send them; they sign up with that same email and join your carrier. Pending invites can be copied or revoked and expire after 14 days.
+To add a page, add an entry to `PAGES` in `src/App.tsx`.
 
-To add a tab, add an entry to `TABS` in `src/App.tsx` with the roles that should see it.
+### Not connected yet
+These work in a manual mode until the services are connected:
+- **Gmail** for the shared inbox (sending and syncing replies automatically)
+- **AI document reading** to fill in rate confirmations automatically
+- **Email provider** to send the notification emails chosen in Settings
 
 ## Database
 
 Migrations live in `supabase/migrations/`. Apply with the Supabase CLI (`supabase db push`) or paste into the SQL editor.
 
 Key database functions the app calls:
+
+- `set_load_status(p_load, p_status, p_on_behalf)` – status changes by the driver, or by a dispatcher (optionally on the driver's behalf); history and activity are recorded automatically
 
 - `create_carrier(p_carrier_name, p_owner_name)` – first-time setup for an owner
 - `get_invite(p_token)` / `accept_invite(p_token)` – show and accept an invite link (token + matching email required)

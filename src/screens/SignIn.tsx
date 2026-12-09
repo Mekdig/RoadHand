@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { errorMessage, supabase } from '../lib/supabase'
 import { fetchInvite, inviteLink, type InviteInfo } from '../lib/invite'
+import { Logo } from '../ui/ui'
 
 export function SignIn({ inviteToken }: { inviteToken: string | null }) {
   const [invite, setInvite] = useState<InviteInfo | null>(null)
@@ -55,7 +56,7 @@ export function SignIn({ inviteToken }: { inviteToken: string | null }) {
   return (
     <div className="auth-page">
       <form className="card auth-card" onSubmit={submit}>
-        <h1 className="brand">RoadHand</h1>
+        <Logo />
 
         {liveInvite ? (
           <p className="notice">

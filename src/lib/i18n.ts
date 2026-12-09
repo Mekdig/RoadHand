@@ -1,0 +1,88 @@
+export const LANGS = [
+  ['en', 'English'],
+  ['am', 'አማርኛ'],
+  ['es', 'Español'],
+  ['ar', 'العربية'],
+] as const
+export type Lang = (typeof LANGS)[number][0]
+
+const en = {
+  load: 'Load', docs: 'Documents', requests: 'Requests', chat: 'Chat',
+  noload: 'No active load assigned.', pickup: 'Pickup', delivery: 'Delivery', dock: 'Dock instructions',
+  nav: 'Navigate', done: 'All steps complete', upcoming: 'Coming up',
+  scan: 'Scan document', upload: 'Upload a file', doctype: 'Document type',
+  photos: 'Take a photo of each page', pages: 'pages selected', makepdf: 'Save as PDF',
+  reason: 'Reason / details', send: 'Send', signout: 'Sign out', typemsg: 'Type a message',
+  lang: 'Language', newreq: 'New request', nodocs: 'No documents yet', norq: 'No requests yet',
+  nochat: 'No chats yet', hi: 'Hello', saving: 'Saving…', saved: 'Saved', sent: 'Request sent',
+  forload: 'For load', error: 'Something went wrong. Please try again.',
+  st_Dispatched: 'Dispatched', st_AtPickup: 'At Pickup', st_Loaded: 'Loaded', st_AtConsignee: 'At Consignee', st_Empty: 'Empty',
+  ty_Detention: 'Detention', ty_Layover: 'Layover', ty_Lumper: 'Lumper', ty_Other: 'Other',
+  rs_Pending: 'Pending', rs_Seen: 'Seen',
+  go_Dispatched: 'Arrived at pickup', go_AtPickup: 'Loaded', go_Loaded: 'Arrived at consignee', go_AtConsignee: 'Empty',
+  dt_BOL: 'Bill of lading (BOL)', dt_POD: 'Proof of delivery (POD)', dt_RC: 'Rate confirmation', dt_Other: 'Other',
+}
+type Dict = Record<keyof typeof en, string>
+
+const am: Dict = {
+  load: 'ጭነት', docs: 'ሰነዶች', requests: 'ጥያቄዎች', chat: 'ውይይት',
+  noload: 'የተመደበ ጭነት የለም።', pickup: 'መጫኛ', delivery: 'ማድረሻ', dock: 'የዶክ መመሪያ',
+  nav: 'አቅጣጫ', done: 'ሁሉም ደረጃዎች ተጠናቀዋል', upcoming: 'የሚቀጥሉ ጭነቶች',
+  scan: 'ሰነድ ስካን', upload: 'ፋይል ስቀል', doctype: 'የሰነድ አይነት',
+  photos: 'የእያንዳንዱን ገጽ ፎቶ ያንሱ', pages: 'ገጾች ተመርጠዋል', makepdf: 'እንደ PDF አስቀምጥ',
+  reason: 'ምክንያት / ዝርዝር', send: 'ላክ', signout: 'ውጣ', typemsg: 'መልእክት ይጻፉ',
+  lang: 'ቋንቋ', newreq: 'አዲስ ጥያቄ', nodocs: 'ገና ሰነድ የለም', norq: 'ገና ጥያቄ የለም',
+  nochat: 'ገና ውይይት የለም', hi: 'ሰላም', saving: 'በማስቀመጥ ላይ…', saved: 'ተቀምጧል', sent: 'ጥያቄው ተልኳል',
+  forload: 'ለጭነት', error: 'ችግር ተፈጥሯል። እባክዎ እንደገና ይሞክሩ።',
+  st_Dispatched: 'ተመድቧል', st_AtPickup: 'መጫኛ ላይ', st_Loaded: 'ተጭኗል', st_AtConsignee: 'ማድረሻ ላይ', st_Empty: 'ባዶ',
+  ty_Detention: 'መዘግየት (Detention)', ty_Layover: 'ማደር (Layover)', ty_Lumper: 'ጫኝ (Lumper)', ty_Other: 'ሌላ',
+  rs_Pending: 'በመጠባበቅ ላይ', rs_Seen: 'ታይቷል',
+  go_Dispatched: 'መጫኛ ደርሻለሁ', go_AtPickup: 'ተጭኗል', go_Loaded: 'ማድረሻ ደርሻለሁ', go_AtConsignee: 'ባዶ ነው',
+  dt_BOL: 'የጭነት ሰነድ (BOL)', dt_POD: 'የማድረስ ማረጋገጫ (POD)', dt_RC: 'የዋጋ ማረጋገጫ (RC)', dt_Other: 'ሌላ',
+}
+
+const es: Dict = {
+  load: 'Carga', docs: 'Documentos', requests: 'Solicitudes', chat: 'Chat',
+  noload: 'No hay carga asignada.', pickup: 'Recogida', delivery: 'Entrega', dock: 'Instrucciones del muelle',
+  nav: 'Navegar', done: 'Todos los pasos completos', upcoming: 'Próximas cargas',
+  scan: 'Escanear documento', upload: 'Subir un archivo', doctype: 'Tipo de documento',
+  photos: 'Toma una foto de cada página', pages: 'páginas seleccionadas', makepdf: 'Guardar como PDF',
+  reason: 'Motivo / detalles', send: 'Enviar', signout: 'Salir', typemsg: 'Escribe un mensaje',
+  lang: 'Idioma', newreq: 'Nueva solicitud', nodocs: 'Sin documentos', norq: 'Sin solicitudes',
+  nochat: 'Sin chats', hi: 'Hola', saving: 'Guardando…', saved: 'Guardado', sent: 'Solicitud enviada',
+  forload: 'Para la carga', error: 'Algo salió mal. Inténtalo de nuevo.',
+  st_Dispatched: 'Despachado', st_AtPickup: 'En recogida', st_Loaded: 'Cargado', st_AtConsignee: 'En destino', st_Empty: 'Vacío',
+  ty_Detention: 'Detención', ty_Layover: 'Pernocta', ty_Lumper: 'Descarga (Lumper)', ty_Other: 'Otro',
+  rs_Pending: 'Pendiente', rs_Seen: 'Visto',
+  go_Dispatched: 'Llegué a la recogida', go_AtPickup: 'Cargado', go_Loaded: 'Llegué al destino', go_AtConsignee: 'Vacío',
+  dt_BOL: 'Conocimiento de embarque (BOL)', dt_POD: 'Prueba de entrega (POD)', dt_RC: 'Confirmación de tarifa', dt_Other: 'Otro',
+}
+
+const ar: Dict = {
+  load: 'الحمولة', docs: 'المستندات', requests: 'الطلبات', chat: 'المحادثة',
+  noload: 'لا توجد حمولة مخصصة.', pickup: 'الاستلام', delivery: 'التسليم', dock: 'تعليمات الرصيف',
+  nav: 'التنقل', done: 'اكتملت جميع الخطوات', upcoming: 'الحمولات القادمة',
+  scan: 'مسح مستند', upload: 'رفع ملف', doctype: 'نوع المستند',
+  photos: 'التقط صورة لكل صفحة', pages: 'صفحات محددة', makepdf: 'حفظ كملف PDF',
+  reason: 'السبب / التفاصيل', send: 'إرسال', signout: 'تسجيل الخروج', typemsg: 'اكتب رسالة',
+  lang: 'اللغة', newreq: 'طلب جديد', nodocs: 'لا مستندات بعد', norq: 'لا طلبات بعد',
+  nochat: 'لا محادثات بعد', hi: 'مرحباً', saving: 'جارٍ الحفظ…', saved: 'تم الحفظ', sent: 'تم إرسال الطلب',
+  forload: 'للحمولة', error: 'حدث خطأ. يرجى المحاولة مرة أخرى.',
+  st_Dispatched: 'تم الإرسال', st_AtPickup: 'عند الاستلام', st_Loaded: 'محمّل', st_AtConsignee: 'عند المستلم', st_Empty: 'فارغ',
+  ty_Detention: 'تأخير (Detention)', ty_Layover: 'مبيت (Layover)', ty_Lumper: 'تحميل (Lumper)', ty_Other: 'أخرى',
+  rs_Pending: 'قيد الانتظار', rs_Seen: 'تمت المشاهدة',
+  go_Dispatched: 'وصلت إلى الاستلام', go_AtPickup: 'تم التحميل', go_Loaded: 'وصلت إلى المستلم', go_AtConsignee: 'فارغ',
+  dt_BOL: 'بوليصة الشحن (BOL)', dt_POD: 'إثبات التسليم (POD)', dt_RC: 'تأكيد السعر', dt_Other: 'أخرى',
+}
+
+const DICTS: Record<Lang, Dict> = { en, am, es, ar }
+
+export type TKey = keyof typeof en
+
+export function translator(lang: string) {
+  const d = DICTS[(lang as Lang) in DICTS ? (lang as Lang) : 'en']
+  return (key: TKey | string) => (d as Record<string, string>)[key] ?? (en as Record<string, string>)[key] ?? key
+}
+
+/** "At Pickup" -> "AtPickup" for dictionary keys */
+export const k = (s: string) => s.replace(/\s/g, '')

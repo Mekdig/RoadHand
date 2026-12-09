@@ -1,0 +1,696 @@
+import { useMemo, useState, type FormEvent } from 'react'
+import { supabase, errorMessage } from '../lib/supabase'
+import { useLive } from '../lib/useLive'
+import { fmtDateTime, inRange, type DateRange } from '../lib/format'
+import { openDoc, uploadLoadDoc } from '../lib/docs'
+import { inviteLink } from '../lib/invite'
+import {
+  LOAD_FLOW,
+  type Driver,
+  type DriverRequest,
+  type EmailMessage,
+  type Load,
+  type LoadDoc,
+  type LoadStatus,
+} from '../lib/types'
+import { Empty, Modal, PageHead, RangeBar } from '../ui/ui'
+import { useOffice } from './OfficeContext'
+import {
+  EmailComposer,
+  LoadDetail,
+  LoadFields,
+  LoadTable,
+  NewLoadModal,
+  cleanDraft,
+  emptyDraft,
+  useScopedLoads,
+  useStatusCounts,
+  type LoadDraft,
+} from './loads'
+
+
+const ALL: DateRange = { preset: 'all', from: '', to: '' }
+
+function whose(scope: string | null, isOwner: boolean, nameOf: (id: string) => string, viewAs: string | null) {
+  if (viewAs) return `${nameOf(viewAs)}'s`
+  return isOwner && !scope ? 'All dispatchers’' : 'Your'
+}
+
+/* ---------------- Status monitor ---------------- */
+export function StatusMonitor({ go }: { go: (page: string) => void }) {
+  const { isOwner, scope, nameOf, viewAs } = useOffice()
+  const { loads } = useScopedLoads()
+  const [range, setRange] = useState<DateRange>(ALL)
+  const [filter, setFilter] = useState<LoadStatus | 'All'>('All')
+  const [open, setOpen] = useState<Load | null>(null)
+  const ranged = loads.filter((l) => inRange(l.pickup_date, range))
+  const counts = useStatusCounts(ranged)
+  const { rows: reqs } = useLive<DriverRequest>(['requests'], () =>
+    supabase.from('requests').select('*').eq('status', 'Pending'),
+  )
+  const loadIds = new Set(loads.map((l) => l.id))
+  const pending = reqs.filter((r) => loadIds.has(r.load_id))
+  const shown = ranged.filter((l) => filter === 'All' || l.status === filter)
+
+  return (
+    <section className="stack">
+      <PageHead title="Status monitor" sub={`${whose(scope, isOwner, nameOf, viewAs)} loads at a glance`} />
+      <RangeBar value={range} onChange={setRange} />
+      {pending.length > 0 && (
+        <div className="card pad" style={{ borderColor: 'var(--amber)', borderWidth: 2 }}>
+          <div className="row between">
+            <b>
+              {pending.length} accessory request{pending.length > 1 ? 's' : ''} waiting
+            </b>
+            <button className="small" onClick={() => go('requests')}>
+              Review
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="tiles">
+        {LOAD_FLOW.map((s) => (
+          <button
+            key={s}
+            className={`card tile ${filter === s ? 'on' : ''}`}
+            onClick={() => setFilter(filter === s ? 'All' : s)}
+          >
+            <div className="muted small-text">{s}</div>
+            <div className="n">{counts[s]}</div>
+          </button>
+        ))}
+      </div>
+      <div className="seg">
+        {(['All', ...LOAD_FLOW] as const).map((s) => (
+          <button key={s} className={filter === s ? 'on' : ''} onClick={() => setFilter(s)}>
+            {s}
+          </button>
+        ))}
+      </div>
+      <LoadTable loads={shown} onOpen={setOpen} />
+      {open && <LoadDetail load={open} onClose={() => setOpen(null)} />}
+    </section>
+  )
+}
+
+/* ---------------- Load manager ---------------- */
+export function LoadManager() {
+  const { readOnly } = useOffice()
+  const { loads } = useScopedLoads()
+  const [range, setRange] = useState<DateRange>(ALL)
+  const [q, setQ] = useState('')
+  const [creating, setCreating] = useState(false)
+  const [open, setOpen] = useState<Load | null>(null)
+  const needle = q.trim().toLowerCase()
+  const shown = loads.filter(
+    (l) =>
+      inRange(l.pickup_date, range) &&
+      (!needle ||
+        [l.load_no, l.ref, l.broker, l.origin, l.dest, l.commodity].some((x) => x?.toLowerCase().includes(needle))),
+  )
+  return (
+    <section className="stack">
+      <PageHead
+        title="Load manager"
+        sub="Every load with its details, documents, broker emails and history."
+        actions={
+          !readOnly && (
+            <button className="primary" onClick={() => setCreating(true)}>
+              + New load
+            </button>
+          )
+        }
+      />
+      <div className="row">
+        <RangeBar value={range} onChange={setRange} />
+        <input
+          placeholder="Search load #, ref, broker, city…"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          style={{ maxWidth: 280 }}
+        />
+      </div>
+      <LoadTable loads={shown} onOpen={setOpen} />
+      {creating && <NewLoadModal onClose={() => setCreating(false)} onCreated={setOpen} />}
+      {open && <LoadDetail load={open} onClose={() => setOpen(null)} />}
+    </section>
+  )
+}
+
+/* ---------------- Rate confirmations ---------------- */
+export function RateCons() {
+  const { me, readOnly } = useOffice()
+  const [file, setFile] = useState<File | null>(null)
+  const [preview, setPreview] = useState<string | null>(null)
+  const [draft, setDraft] = useState<LoadDraft>(() => emptyDraft(me.id))
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const [created, setCreated] = useState<Load | null>(null)
+
+  function choose(f: File | null, keepNotice = false) {
+    if (preview) URL.revokeObjectURL(preview)
+    setFile(f)
+    setPreview(f ? URL.createObjectURL(f) : null)
+    if (!keepNotice) setCreated(null)
+  }
+
+  async function create(e: FormEvent) {
+    e.preventDefault()
+    if (!file) return
+    setBusy(true)
+    setErr(null)
+    try {
+      const { data, error } = await supabase
+        .from('loads')
+        .insert({ ...cleanDraft(draft), org_id: me.org_id })
+        .select()
+        .single<Load>()
+      if (error) throw error
+      await uploadLoadDoc(me.org_id, data.id, 'RC', file, file.name)
+      choose(null, true)
+      setCreated(data)
+      setDraft(emptyDraft(me.id))
+    } catch (e2) {
+      setErr(errorMessage(e2))
+    }
+    setBusy(false)
+  }
+
+  if (readOnly) return <Empty>Rate confirmations aren't available while viewing another dispatcher's portal.</Empty>
+
+  return (
+    <section className="stack">
+      <PageHead
+        title="Rate confirmations"
+        sub="Upload a broker's rate confirmation, fill in the load details beside it, and create the load in one step."
+      />
+      {created && (
+        <div className="notice">
+          Created <b>{created.load_no}</b> with the rate confirmation attached.
+        </div>
+      )}
+      {!file ? (
+        <label className="card pad" style={{ cursor: 'pointer', alignItems: 'center', padding: 36 }}>
+          <span className="pill burg" style={{ fontSize: 13, padding: '6px 14px' }}>
+            Choose a rate confirmation (PDF or photo)
+          </span>
+          <input type="file" accept=".pdf,image/*" hidden onChange={(e) => choose(e.target.files?.[0] ?? null)} />
+        </label>
+      ) : (
+        <div className="grid2" style={{ alignItems: 'start' }}>
+          <div className="card" style={{ overflow: 'hidden', minHeight: 420 }}>
+            {file.type.startsWith('image/') ? (
+              <img src={preview!} alt="Rate confirmation" style={{ width: '100%' }} />
+            ) : (
+              <iframe title="Rate confirmation" src={preview!} style={{ width: '100%', height: 620, border: 0 }} />
+            )}
+          </div>
+          <form className="card pad stack" onSubmit={create}>
+            <div className="row between">
+              <b>{file.name}</b>
+              <button type="button" className="small ghost" onClick={() => choose(null)}>
+                Change file
+              </button>
+            </div>
+            <div className="note">
+              Copy the details from the document. Automatic reading of rate confirmations can be switched on once
+              an AI document service is connected.
+            </div>
+            <LoadFields value={draft} onChange={setDraft} />
+            {err && <p className="error">{err}</p>}
+            <div className="actions">
+              <button className="primary" disabled={busy}>
+                {busy ? 'Creating…' : 'Create load'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </section>
+  )
+}
+
+/* ---------------- Drivers ---------------- */
+interface Invite {
+  id: string
+  email: string
+  token: string
+  status: string
+  driver_id: string | null
+  expires_at: string
+}
+
+export function Drivers() {
+  const { drivers, scope, readOnly, canEdit, nameOf, people, isOwner, setActAs } = useOffice()
+  const shown = drivers.filter((d) => !scope || d.dispatcher_id === scope)
+  const [edit, setEdit] = useState<Driver | 'new' | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const [copied, setCopied] = useState<string | null>(null)
+  const { rows: invites } = useLive<Invite>(['invites'], () =>
+    supabase.from('invites').select('id,email,token,status,driver_id,expires_at').eq('role', 'driver').eq('status', 'Pending'),
+  )
+  const langOf = (d: Driver) => people.find((p) => p.id === d.profile_id)?.lang
+
+  async function invite(d: Driver) {
+    setErr(null)
+    if (!d.email) return setErr(`Add an email for ${d.name} first (Edit).`)
+    const { data, error } = await supabase
+      .from('invites')
+      .insert({ org_id: d.org_id, email: d.email.trim().toLowerCase(), name: d.name, role: 'driver', driver_id: d.id })
+      .select('token')
+      .single<{ token: string }>()
+    if (error) return setErr(error.code === '23505' ? 'There is already a pending invite for that email.' : errorMessage(error))
+    await copy(data.token)
+  }
+  async function copy(token: string) {
+    try {
+      await navigator.clipboard.writeText(inviteLink(token))
+      setCopied(token)
+      setTimeout(() => setCopied(null), 2500)
+    } catch {
+      prompt('Copy this invite link and send it to the driver:', inviteLink(token))
+    }
+  }
+
+  return (
+    <section className="stack">
+      <PageHead
+        title="Drivers"
+        sub="Your roster. Invite drivers to the RoadHand driver app, or open their view to act for them."
+        actions={
+          !readOnly && (
+            <button className="primary" onClick={() => setEdit('new')}>
+              + Add driver
+            </button>
+          )
+        }
+      />
+      {err && <p className="error">{err}</p>}
+      {copied && <div className="notice">Invite link copied. Send it to the driver by text or email.</div>}
+      {shown.length === 0 ? (
+        <Empty>No drivers yet.</Empty>
+      ) : (
+        <div className="card table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Phone</th>
+                <th>Truck / trailer</th>
+                <th>CDL</th>
+                {isOwner && <th>Dispatcher</th>}
+                <th>App</th>
+                <th>Status</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((d) => {
+                const inv = invites.find((i) => i.driver_id === d.id)
+                const editable = canEdit(d.dispatcher_id)
+                return (
+                  <tr key={d.id}>
+                    <td>
+                      <b>{d.name}</b>
+                      <div className="muted small-text">{d.email}</div>
+                    </td>
+                    <td className="nowrap">{d.phone}</td>
+                    <td className="nowrap">
+                      {d.truck || '—'} / {d.trailer || '—'}
+                    </td>
+                    <td className="nowrap">
+                      {d.cdl} {d.cdl_state}
+                    </td>
+                    {isOwner && <td>{nameOf(d.dispatcher_id)}</td>}
+                    <td className="nowrap">
+                      {d.profile_id ? (
+                        <span className="pill ok">Joined{langOf(d) && langOf(d) !== 'en' ? ` · ${langOf(d)}` : ''}</span>
+                      ) : inv ? (
+                        <button className="small" onClick={() => copy(inv.token)}>
+                          {copied === inv.token ? 'Copied' : 'Copy invite'}
+                        </button>
+                      ) : editable ? (
+                        <button className="small" onClick={() => invite(d)}>
+                          Invite
+                        </button>
+                      ) : (
+                        <span className="muted">—</span>
+                      )}
+                    </td>
+                    <td>
+                      <span className={d.status === 'Active' ? 'pill ok' : 'pill'}>{d.status}</span>
+                    </td>
+                    <td className="nowrap">
+                      {editable && (
+                        <>
+                          <button className="small" onClick={() => setEdit(d)}>
+                            Edit
+                          </button>{' '}
+                          <button className="small primary" onClick={() => setActAs(d.id)}>
+                            Driver view
+                          </button>
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="muted small-text">
+        “Driver view” lets you act for one of your drivers during an outage or urgent issue. Every action is recorded
+        as done on the driver's behalf.
+      </p>
+      {edit && <DriverForm driver={edit === 'new' ? null : edit} onClose={() => setEdit(null)} />}
+    </section>
+  )
+}
+
+function DriverForm({ driver, onClose }: { driver: Driver | null; onClose: () => void }) {
+  const { me, isOwner, dispatchers } = useOffice()
+  const [d, setD] = useState({
+    name: driver?.name ?? '',
+    phone: driver?.phone ?? '',
+    email: driver?.email ?? '',
+    truck: driver?.truck ?? '',
+    trailer: driver?.trailer ?? '',
+    cdl: driver?.cdl ?? '',
+    cdl_state: driver?.cdl_state ?? '',
+    dispatcher_id: driver?.dispatcher_id ?? (isOwner ? (dispatchers[0]?.id ?? me.id) : me.id),
+    status: driver?.status ?? 'Active',
+    notes: driver?.notes ?? '',
+  })
+  const [err, setErr] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const set = (k: keyof typeof d) => (e: { target: { value: string } }) => setD({ ...d, [k]: e.target.value })
+  async function save(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    const row = Object.fromEntries(Object.entries(d).map(([k, v]) => [k, typeof v === 'string' && v.trim() === '' ? null : v]))
+    if (row.email) row.email = String(row.email).trim().toLowerCase()
+    if (row.cdl_state) row.cdl_state = String(row.cdl_state).toUpperCase()
+    const { error } = driver
+      ? await supabase.from('drivers').update(row).eq('id', driver.id)
+      : await supabase.from('drivers').insert({ ...row, org_id: me.org_id })
+    setBusy(false)
+    if (error) return setErr(errorMessage(error))
+    onClose()
+  }
+  return (
+    <Modal title={driver ? `Edit ${driver.name}` : 'Add driver'} onClose={onClose}>
+      <form className="stack" onSubmit={save}>
+        <div className="grid2">
+          <label>
+            Full name<input required value={d.name} onChange={set('name')} />
+          </label>
+          <label>
+            Phone<input type="tel" value={d.phone} onChange={set('phone')} />
+          </label>
+          <label>
+            Email (for the driver app)
+            <input type="email" value={d.email} onChange={set('email')} disabled={!!driver?.profile_id} />
+          </label>
+          <label>
+            Truck #<input value={d.truck} onChange={set('truck')} />
+          </label>
+          <label>
+            Trailer #<input value={d.trailer} onChange={set('trailer')} />
+          </label>
+          <label>
+            CDL number<input value={d.cdl} onChange={set('cdl')} />
+          </label>
+          <label>
+            CDL state<input maxLength={2} value={d.cdl_state} onChange={set('cdl_state')} />
+          </label>
+          {isOwner && (
+            <label>
+              Dispatcher
+              <select value={d.dispatcher_id} onChange={set('dispatcher_id')}>
+                <option value={me.id}>{me.name} (you)</option>
+                {dispatchers.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label>
+            Status
+            <select value={d.status} onChange={set('status')}>
+              <option>Active</option>
+              <option>Inactive</option>
+            </select>
+          </label>
+        </div>
+        <label>
+          Notes<textarea rows={2} value={d.notes} onChange={set('notes')} />
+        </label>
+        {err && <p className="error">{err}</p>}
+        <div className="actions">
+          <button type="button" className="ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="primary" disabled={busy}>
+            {busy ? 'Saving…' : 'Save driver'}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+/* ---------------- Document hub ---------------- */
+export function DocumentHub() {
+  const { driverName, canEdit } = useOffice()
+  const { loads } = useScopedLoads()
+  const { rows: docs } = useLive<LoadDoc>(['load_docs'], () =>
+    supabase.from('load_docs').select('*').order('created_at', { ascending: false }).limit(500),
+  )
+  const [type, setType] = useState<string>('All')
+  const [err, setErr] = useState<string | null>(null)
+  const [mail, setMail] = useState<{ load: Load; docIds: string[] } | null>(null)
+  const byLoad = new Map(loads.map((l) => [l.id, l]))
+  const shown = docs.filter((d) => byLoad.has(d.load_id) && (type === 'All' || d.doc_type === type))
+  const groups = new Map<string, LoadDoc[]>()
+  shown.forEach((d) => groups.set(d.load_id, [...(groups.get(d.load_id) ?? []), d]))
+
+  return (
+    <section className="stack">
+      <PageHead title="Document hub" sub="BOLs, PODs, rate confirmations and other files, organized by load." />
+      <div className="seg">
+        {['All', 'RC', 'BOL', 'POD', 'Other'].map((t) => (
+          <button key={t} className={type === t ? 'on' : ''} onClick={() => setType(t)}>
+            {t}
+          </button>
+        ))}
+      </div>
+      {err && <p className="error">{err}</p>}
+      {groups.size === 0 ? (
+        <Empty>No documents yet. Drivers' scans and uploads appear here.</Empty>
+      ) : (
+        [...groups.entries()].map(([loadId, ds]) => {
+          const l = byLoad.get(loadId)!
+          return (
+            <div key={loadId} className="card pad">
+              <div className="row between">
+                <b>
+                  {l.load_no} · {driverName(l.driver_id)}
+                  {l.broker ? <span className="muted"> · {l.broker}</span> : null}
+                </b>
+                {canEdit(l.dispatcher_id) && l.broker_email && (
+                  <button className="small primary" onClick={() => setMail({ load: l, docIds: ds.map((d) => d.id) })}>
+                    Send to broker
+                  </button>
+                )}
+              </div>
+              <ul className="list" style={{ marginTop: 8 }}>
+                {ds.map((d) => (
+                  <li key={d.id} className="row between">
+                    <span>
+                      <span className="pill">{d.doc_type}</span> {d.filename}{' '}
+                      <span className="muted small-text">· {fmtDateTime(d.created_at)}</span>
+                    </span>
+                    <button className="small" onClick={() => openDoc(d).catch((e) => setErr(errorMessage(e)))}>
+                      Open
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )
+        })
+      )}
+      {mail && (
+        <Modal title={`Email documents · ${mail.load.load_no}`} onClose={() => setMail(null)} wide>
+          <MailWithThread
+            load={mail.load}
+            preset={{
+              subject: `Documents · ${mail.load.load_no}${mail.load.ref ? ` (ref ${mail.load.ref})` : ''}`,
+              body: `Hello,\n\nPlease find the documents for load ${mail.load.load_no}${mail.load.ref ? ` (ref ${mail.load.ref})` : ''} below.\n\nThank you`,
+              docIds: mail.docIds,
+            }}
+            onDone={() => setMail(null)}
+          />
+        </Modal>
+      )}
+    </section>
+  )
+}
+
+export function MailWithThread({
+  load,
+  preset,
+  onDone,
+}: {
+  load: Load
+  preset?: { subject?: string; body?: string; docIds?: string[] }
+  onDone: () => void
+}) {
+  const { rows: thread, loading } = useLive<EmailMessage>(
+    ['email_messages'],
+    () => supabase.from('email_messages').select('*').eq('load_id', load.id).order('at'),
+    [load.id],
+  )
+  if (loading) return <p className="muted">Loading…</p>
+  return <EmailComposer load={load} thread={thread} preset={preset} onDone={onDone} />
+}
+
+/* ---------------- Accessory requests ---------------- */
+export function Requests() {
+  const { driverName, canEdit, me } = useOffice()
+  const { loads } = useScopedLoads()
+  const { rows } = useLive<DriverRequest>(['requests'], () =>
+    supabase.from('requests').select('*').order('created_at', { ascending: false }).limit(300),
+  )
+  const [show, setShow] = useState<'Pending' | 'All'>('Pending')
+  const [mail, setMail] = useState<{ load: Load; r: DriverRequest } | null>(null)
+  const byLoad = new Map(loads.map((l) => [l.id, l]))
+  const shown = rows.filter((r) => byLoad.has(r.load_id) && (show === 'All' || r.status === 'Pending'))
+  return (
+    <section className="stack">
+      <PageHead
+        title="Accessory requests"
+        sub="Detention, layover, lumper and other requests from drivers. A reminder to act and let the broker know."
+      />
+      <div className="seg">
+        {(['Pending', 'All'] as const).map((s) => (
+          <button key={s} className={show === s ? 'on' : ''} onClick={() => setShow(s)}>
+            {s}
+          </button>
+        ))}
+      </div>
+      {shown.length === 0 ? (
+        <Empty>{show === 'Pending' ? 'No requests waiting.' : 'No requests yet.'}</Empty>
+      ) : (
+        <ul className="list">
+          {shown.map((r) => {
+            const l = byLoad.get(r.load_id)!
+            const editable = canEdit(l.dispatcher_id)
+            return (
+              <li key={r.id} className="card item">
+                <div>
+                  <span className={r.status === 'Pending' ? 'pill warn' : 'pill ok'}>{r.status}</span> <b>{r.type}</b> ·{' '}
+                  {l.load_no}
+                  <div className="meta">
+                    <span>{driverName(r.by_driver)}</span>
+                    <span>{fmtDateTime(r.created_at)}</span>
+                    {l.broker && <span>{l.broker}</span>}
+                  </div>
+                  {r.note && <p>{r.note}</p>}
+                </div>
+                {editable && (
+                  <div className="row">
+                    {r.status === 'Pending' && (
+                      <button className="small" onClick={() => supabase.from('requests').update({ status: 'Seen' }).eq('id', r.id)}>
+                        Mark seen
+                      </button>
+                    )}
+                    {l.broker_email && (
+                      <button className="small primary" onClick={() => setMail({ load: l, r })}>
+                        Email broker
+                      </button>
+                    )}
+                  </div>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {mail && (
+        <Modal title={`Email broker · ${mail.load.load_no}`} onClose={() => setMail(null)} wide>
+          <MailWithThread
+            load={mail.load}
+            preset={{
+              subject: `${mail.r.type} · ${mail.load.load_no}${mail.load.ref ? ` (ref ${mail.load.ref})` : ''}`,
+              body: `Hello,\n\nOur driver ${driverName(mail.r.by_driver)} reported ${mail.r.type.toLowerCase()} on load ${mail.load.load_no}${mail.load.ref ? ` (ref ${mail.load.ref})` : ''}.${mail.r.note ? `\n${mail.r.note}` : ''}\n\nPlease advise.\n\nThank you,\n${me.name}`,
+            }}
+            onDone={() => setMail(null)}
+          />
+        </Modal>
+      )}
+    </section>
+  )
+}
+
+/* ---------------- Broker inbox ---------------- */
+export function BrokerInbox() {
+  const { settings, nameOf } = useOffice()
+  const { loads } = useScopedLoads()
+  const { rows } = useLive<EmailMessage>(['email_messages'], () =>
+    supabase.from('email_messages').select('*').order('at', { ascending: false }).limit(1000),
+  )
+  const [open, setOpen] = useState<Load | null>(null)
+  const byLoad = new Map(loads.map((l) => [l.id, l]))
+  const threads = useMemo(() => {
+    const m = new Map<string, EmailMessage[]>()
+    rows.forEach((e) => byLoad.has(e.load_id) && m.set(e.load_id, [...(m.get(e.load_id) ?? []), e]))
+    return [...m.entries()]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, loads])
+  return (
+    <section className="stack">
+      <PageHead
+        title="Broker emails"
+        sub={
+          settings.inbox_email
+            ? `One thread per load. Shared dispatch inbox: ${settings.inbox_email}`
+            : 'One email thread per load, visible to the whole team.'
+        }
+      />
+      {threads.length === 0 ? (
+        <Empty>No broker emails yet. Open a load and choose “Email broker” to start a thread.</Empty>
+      ) : (
+        <ul className="list">
+          {threads.map(([loadId, msgs]) => {
+            const l = byLoad.get(loadId)!
+            const last = msgs[0]
+            const unread = msgs.filter((m) => m.direction === 'in' && !m.is_read).length
+            return (
+              <li key={loadId} className="card item" style={{ cursor: 'pointer' }} onClick={() => setOpen(l)}>
+                <div className="grow">
+                  <div className="row between">
+                    <b>
+                      {l.load_no} · {l.broker || l.broker_email}
+                    </b>
+                    <span className="muted small-text">{fmtDateTime(last.at)}</span>
+                  </div>
+                  <div>{msgs[msgs.length - 1].subject}</div>
+                  <div className="muted small-text">
+                    {last.direction === 'in' ? 'Broker' : nameOf(last.sent_by)}: {(last.body ?? '').slice(0, 110)}
+                  </div>
+                </div>
+                {unread > 0 && <span className="pill warn">{unread} new</span>}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {open && <LoadDetail load={open} initialTab="email" onClose={() => setOpen(null)} />}
+    </section>
+  )
+}
+

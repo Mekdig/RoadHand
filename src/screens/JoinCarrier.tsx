@@ -1,3 +1,4 @@
+import { Logo } from '../ui/ui'
 import { useEffect, useState } from 'react'
 import { useAuth } from '../auth/AuthProvider'
 import { clearInviteToken, fetchInvite, type InviteInfo } from '../lib/invite'
@@ -52,7 +53,7 @@ export function JoinCarrier({ token, onDismiss }: { token: string; onDismiss: ()
             : invite.expired
               ? 'This invite has expired.'
               : `This invite was already ${invite.status.toLowerCase()}.`}{' '}
-          Ask your carrier owner for a new link.
+          Ask whoever invited you for a new link.
         </p>
         <button className="link" type="button" onClick={dismiss}>
           Set up my own carrier instead
@@ -94,7 +95,8 @@ export function JoinCarrier({ token, onDismiss }: { token: string; onDismiss: ()
   return (
     <div className="auth-page">
       <div className="card auth-card">
-        <h1 className="brand">Join a carrier</h1>
+        <Logo />
+        <h1>Join a carrier</h1>
         {body}
       </div>
     </div>

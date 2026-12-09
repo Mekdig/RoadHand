@@ -35,7 +35,7 @@ export function TeamTab() {
   const load = useCallback(async () => {
     const [m, i] = await Promise.all([
       supabase.from('profiles').select('*').order('role').order('name'),
-      supabase.from('invites').select('*').eq('status', 'Pending').order('created_at', { ascending: false }),
+      supabase.from('invites').select('*').eq('status', 'Pending').eq('role', 'dispatcher').order('created_at', { ascending: false }),
     ])
     if (m.error || i.error) setError(errorMessage(m.error ?? i.error))
     setMembers((m.data ?? []) as Profile[])

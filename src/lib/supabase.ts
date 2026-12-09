@@ -9,7 +9,20 @@ if (!url || !key) {
   )
 }
 
-export const supabase = createClient(url, key)
+/** Fired after this browser changes data, so screens refresh even if the live connection drops. */
+export const DATA_CHANGED = 'roadhand:data-changed'
+
+const trackedFetch: typeof fetch = async (input, init) => {
+  const res = await fetch(input, init)
+  const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase()
+  const href = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+  if (method !== 'GET' && method !== 'HEAD' && res.ok && /\/(rest|storage)\/v1\//.test(href)) {
+    setTimeout(() => window.dispatchEvent(new Event(DATA_CHANGED)), 0)
+  }
+  return res
+}
+
+export const supabase = createClient(url, key, { global: { fetch: trackedFetch } })
 
 /** Turn a Supabase/Postgres error into a sentence we can show the user. */
 export function errorMessage(err: unknown): string {
