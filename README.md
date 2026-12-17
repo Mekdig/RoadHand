@@ -32,7 +32,7 @@ All access rules are enforced in the database (row-level security), not just in 
 - **Rate confirmations** – upload a rate con, fill in the details beside it, create the load with the document attached
 - **Document hub** – BOL / POD / RC files by load, send to broker
 - **Accessory requests** – detention, layover, lumper and other requests from drivers
-- **Broker emails** – one thread per load; emails open in your mail app (CC owner optional) and are logged for the team; broker replies can be logged
+- **Broker emails** – one thread per load; send straight from RoadHand with documents attached (from the shared dispatch inbox, copy to that inbox, CC owner optional), or open in your mail app; broker replies can be logged
 - **Drivers** – roster, invite drivers to the app, **Driver view** to act for a driver (recorded on their behalf)
 - **Chats** – group chats the owner creates for dispatchers and drivers
 - **Time clock** – server-stamped clock in/out with optional location, correction requests the owner approves
@@ -64,5 +64,9 @@ Key database functions the app calls:
 - `decide_clock_edit(p_request, p_approve, p_note)` – owner approves/denies a time correction request
 
 ## Supabase settings
+
+### Sending broker email
+
+The `send-email` Edge Function (`supabase/functions/send-email`) sends through [Resend](https://resend.com). Verify your domain in Resend, store the key as the Edge Function secret `RESEND_API_KEY` (never in the app or repo), and set the shared dispatch inbox in Settings to an address on that domain. The function checks the user's permissions with database rules before sending.
 
 In **Authentication → URL Configuration**, set the Site URL to where the app is hosted and add your dev URL (e.g. `http://localhost:5173/**`) to Redirect URLs, so email-confirmation links come back to the app with the invite intact.
