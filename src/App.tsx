@@ -23,6 +23,7 @@ import {
 import { AccessPanel, Activity, Chats, Reports, Settings, TimeClock } from './office/pages2'
 import { DriverApp } from './driver/DriverApp'
 import { Schedule } from './office/Schedule'
+import { Compliance, useComplianceAlerts } from './office/Compliance'
 import { Logo } from './ui/ui'
 import { ThemeSelect } from './ui/ThemeSelect'
 
@@ -45,6 +46,7 @@ const PAGES: Page[] = [
   { id: 'requests', label: 'Accessory requests', group: 'Loads', roles: ['owner', 'dispatcher'], render: () => <Requests /> },
   { id: 'inbox', label: 'Broker emails', group: 'Loads', roles: ['owner', 'dispatcher'], render: () => <BrokerInbox /> },
   { id: 'drivers', label: 'Drivers', group: 'People', roles: ['owner', 'dispatcher'], render: () => <Drivers /> },
+  { id: 'compliance', label: 'Compliance', group: 'People', roles: ['owner', 'dispatcher'], render: (go) => <Compliance go={go} /> },
   { id: 'chats', label: 'Chats', group: 'People', roles: ['owner', 'dispatcher'], render: () => <Chats /> },
   { id: 'clock', label: 'Time clock', group: 'People', roles: ['owner', 'dispatcher'], render: () => <TimeClock /> },
   {
@@ -81,7 +83,9 @@ function useBadges() {
     supabase.from('loads').select('id,dispatcher_id'),
   )
   const mine = new Set(loads.filter((l) => !scope || l.dispatcher_id === scope).map((l) => l.id))
+  const alerts = useComplianceAlerts()
   return {
+    compliance: alerts.length,
     requests: reqs.filter((r) => mine.has(r.load_id)).length,
     inbox: mail.filter((m) => mine.has(m.load_id)).length,
   } as Record<string, number>

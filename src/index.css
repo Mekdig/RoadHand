@@ -284,3 +284,4 @@ td.nowrap { white-space: nowrap; }
 .hc-stop { border-inline-start: 3px solid var(--burg); padding-inline-start: 8px; }
 .sched-bar { align-self: center; }
 .sched-driver { align-self: center; }
+.pill.bad { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); border-color: transparent; }
