@@ -7,6 +7,9 @@ export const LANGS = [
 export type Lang = (typeof LANGS)[number][0]
 
 const en = {
+  password: 'Password', pw_title: 'Change password', pw_current: 'Current password', pw_new: 'New password',
+  pw_confirm: 'Confirm new password', pw_mismatch: 'The two new passwords do not match.', pw_short: 'Use at least 8 characters.',
+  pw_wrong: 'Your current password is not correct.', pw_save: 'Save new password', pw_done: 'Your password was changed.', pw_cancel: 'Cancel',
   load: 'Load', docs: 'Documents', requests: 'Requests', chat: 'Chat',
   noload: 'No active load assigned.', pickup: 'Pickup', delivery: 'Delivery', dock: 'Dock instructions',
   nav: 'Navigate', done: 'All steps complete', upcoming: 'Coming up',
@@ -25,6 +28,9 @@ const en = {
 type Dict = Record<keyof typeof en, string>
 
 const am: Dict = {
+  password: 'የይለፍ ቃል', pw_title: 'የይለፍ ቃል ቀይር', pw_current: 'አሁን ያለው የይለፍ ቃል', pw_new: 'አዲስ የይለፍ ቃል',
+  pw_confirm: 'አዲሱን የይለፍ ቃል ያረጋግጡ', pw_mismatch: 'ሁለቱ አዲስ የይለፍ ቃሎች አይመሳሰሉም።', pw_short: 'ቢያንስ 8 ቁምፊዎች ይጠቀሙ።',
+  pw_wrong: 'አሁን ያለው የይለፍ ቃል ትክክል አይደለም።', pw_save: 'አዲሱን የይለፍ ቃል አስቀምጥ', pw_done: 'የይለፍ ቃልዎ ተቀይሯል።', pw_cancel: 'ሰርዝ',
   load: 'ጭነት', docs: 'ሰነዶች', requests: 'ጥያቄዎች', chat: 'ውይይት',
   noload: 'የተመደበ ጭነት የለም።', pickup: 'መጫኛ', delivery: 'ማድረሻ', dock: 'የዶክ መመሪያ',
   nav: 'አቅጣጫ', done: 'ሁሉም ደረጃዎች ተጠናቀዋል', upcoming: 'የሚቀጥሉ ጭነቶች',
@@ -42,6 +48,9 @@ const am: Dict = {
 }
 
 const es: Dict = {
+  password: 'Contraseña', pw_title: 'Cambiar contraseña', pw_current: 'Contraseña actual', pw_new: 'Nueva contraseña',
+  pw_confirm: 'Confirma la nueva contraseña', pw_mismatch: 'Las dos contraseñas nuevas no coinciden.', pw_short: 'Usa al menos 8 caracteres.',
+  pw_wrong: 'Tu contraseña actual no es correcta.', pw_save: 'Guardar nueva contraseña', pw_done: 'Tu contraseña fue cambiada.', pw_cancel: 'Cancelar',
   load: 'Carga', docs: 'Documentos', requests: 'Solicitudes', chat: 'Chat',
   noload: 'No hay carga asignada.', pickup: 'Recogida', delivery: 'Entrega', dock: 'Instrucciones del muelle',
   nav: 'Navegar', done: 'Todos los pasos completos', upcoming: 'Próximas cargas',
@@ -59,6 +68,9 @@ const es: Dict = {
 }
 
 const ar: Dict = {
+  password: 'كلمة المرور', pw_title: 'تغيير كلمة المرور', pw_current: 'كلمة المرور الحالية', pw_new: 'كلمة المرور الجديدة',
+  pw_confirm: 'تأكيد كلمة المرور الجديدة', pw_mismatch: 'كلمتا المرور الجديدتان غير متطابقتين.', pw_short: 'استخدم 8 أحرف على الأقل.',
+  pw_wrong: 'كلمة المرور الحالية غير صحيحة.', pw_save: 'حفظ كلمة المرور الجديدة', pw_done: 'تم تغيير كلمة المرور.', pw_cancel: 'إلغاء',
   load: 'الحمولة', docs: 'المستندات', requests: 'الطلبات', chat: 'المحادثة',
   noload: 'لا توجد حمولة مخصصة.', pickup: 'الاستلام', delivery: 'التسليم', dock: 'تعليمات الرصيف',
   nav: 'التنقل', done: 'اكتملت جميع الخطوات', upcoming: 'الحمولات القادمة',

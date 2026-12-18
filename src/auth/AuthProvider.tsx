@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { supabase } from '../lib/supabase'
+import { clearResetMarker, readResetLinkState } from '../lib/passwordReset'
 import type { Org, Profile } from '../lib/types'
 
 interface AuthState {
@@ -12,7 +13,13 @@ interface AuthState {
   org: Org | null
   refreshProfile: () => Promise<void>
   signOut: () => Promise<void>
+  /** 'recovery' after opening a password-reset link; 'expired' if that link no longer works */
+  resetLink: 'none' | 'recovery' | 'expired'
+  finishReset: () => void
 }
+
+// Captured before supabase-js reads and clears the link details from the address bar
+const INITIAL_RESET = readResetLinkState()
 
 const AuthContext = createContext<AuthState | null>(null)
 
@@ -21,6 +28,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<Profile | null>(null)
   const [org, setOrg] = useState<Org | null>(null)
   const [loading, setLoading] = useState(true)
+  const [resetLink, setResetLink] = useState<'none' | 'recovery' | 'expired'>(
+    INITIAL_RESET === 'ok' ? 'recovery' : INITIAL_RESET,
+  )
 
   const loadProfile = useCallback(async (s: Session | null) => {
     if (!s) {
@@ -50,7 +60,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await loadProfile(data.session)
       if (active) setLoading(false)
     })
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, s) => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
+      if (event === 'PASSWORD_RECOVERY') setResetLink('recovery')
       setSession(s)
       // Defer DB calls out of the auth callback (supabase-js recommendation)
       setTimeout(() => {
@@ -70,7 +81,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     org,
     refreshProfile: () => loadProfile(session),
     signOut: async () => {
+      setResetLink('none')
       await supabase.auth.signOut()
+    },
+    resetLink,
+    finishReset: () => {
+      clearResetMarker()
+      setResetLink('none')
     },
   }
 
