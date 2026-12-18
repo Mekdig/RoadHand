@@ -16,7 +16,7 @@ const trackedFetch: typeof fetch = async (input, init) => {
   const res = await fetch(input, init)
   const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase()
   const href = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-  if (method !== 'GET' && method !== 'HEAD' && res.ok && /\/(rest|storage)\/v1\//.test(href)) {
+  if (method !== 'GET' && method !== 'HEAD' && res.ok && /\/(rest|storage|functions)\/v1\//.test(href)) {
     setTimeout(() => window.dispatchEvent(new Event(DATA_CHANGED)), 0)
   }
   return res

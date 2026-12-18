@@ -744,8 +744,8 @@ export function Settings() {
               Shared dispatch inbox
               <input type="email" value={inbox} onChange={(e) => setInbox(e.target.value)} placeholder="dispatch@yourcompany.com" />
               <small className="muted">
-                The company address everyone sends broker emails from. Automatic sending and reply syncing will work
-                once Gmail is connected; until then, emails open in each person's mail app and are logged on the load.
+                The company address broker emails are sent from (its domain must be verified for sending). Each email
+                sent from RoadHand also lands in this inbox as a copy, and broker replies go here.
               </small>
             </label>
           </div>

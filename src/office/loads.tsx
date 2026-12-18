@@ -577,8 +577,43 @@ export function EmailComposer({
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
+  const [requestId] = useState(() => crypto.randomUUID())
+  const canSendDirect = !!settings.inbox_email
+
   async function send(e: FormEvent) {
     e.preventDefault()
+    if (!canSendDirect) return openInMailApp()
+    setBusy(true)
+    setErr(null)
+    try {
+      const { data, error } = await supabase.functions.invoke('send-email', {
+        body: { load_id: load.id, to: to.trim(), cc_owner: cc, subject, body, doc_ids: picked, request_id: requestId },
+      })
+      if (error) {
+        let msg = error.message
+        const ctx = (error as { context?: Response }).context
+        if (ctx && typeof ctx.json === 'function') {
+          const j = await ctx.json().catch(() => null)
+          if (j?.error) msg = j.error
+        }
+        throw new Error(msg)
+      }
+      if (data && data.logged === false) {
+        // Sent, but the copy on the load failed to save: record it so the team still sees it
+        await supabase.from('email_messages').insert({
+          org_id: load.org_id, load_id: load.id, direction: 'out', from_addr: settings.inbox_email, to_addr: to,
+          cc_owner: cc, subject, body, attachments: docs.filter((d) => picked.includes(d.id)).map((d) => d.filename),
+          sent_by: me.id, is_read: true,
+        })
+      }
+      onDone()
+    } catch (e2) {
+      setErr(errorMessage(e2))
+    }
+    setBusy(false)
+  }
+
+  async function openInMailApp() {
     setBusy(true)
     setErr(null)
     try {
@@ -615,14 +650,17 @@ export function EmailComposer({
   return (
     <form className="card pad stack" onSubmit={send}>
       <div className="note">
-        Opens your email app with this message ready to send
-        {settings.inbox_email ? (
+        {canSendDirect ? (
           <>
-            {' '}
-            — send it from the shared inbox <b>{settings.inbox_email}</b>
+            Sends from <b>{settings.inbox_email}</b> with documents attached. A copy goes to that inbox, broker replies arrive
+            there, and the message is saved on this load for the whole team.
           </>
-        ) : null}
-        . A copy is saved on this load so the whole team sees the thread.
+        ) : (
+          <>
+            Opens your email app with this message ready to send. To send straight from RoadHand, the owner sets the shared
+            dispatch inbox in Settings. A copy is saved on this load so the whole team sees the thread.
+          </>
+        )}
       </div>
       <label>
         To<input type="email" required value={to} onChange={(e) => setTo(e.target.value)} />
@@ -640,7 +678,7 @@ export function EmailComposer({
       </label>
       {docs.length > 0 && (
         <div>
-          <div className="muted small-text">Include documents (as secure links)</div>
+          <div className="muted small-text">{canSendDirect ? 'Attach documents' : 'Include documents (as secure links)'}</div>
           {docs.map((d) => (
             <label key={d.id} className="check">
               <input
@@ -658,8 +696,13 @@ export function EmailComposer({
         <button type="button" className="ghost" onClick={onDone}>
           Cancel
         </button>
+        {canSendDirect && (
+          <button type="button" className="ghost" disabled={busy} onClick={openInMailApp}>
+            Open in email app instead
+          </button>
+        )}
         <button className="primary" disabled={busy}>
-          {busy ? 'Preparing…' : 'Open in email app'}
+          {busy ? (canSendDirect ? 'Sending…' : 'Preparing…') : canSendDirect ? 'Send email' : 'Open in email app'}
         </button>
       </div>
     </form>
