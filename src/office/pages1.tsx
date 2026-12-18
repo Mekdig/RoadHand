@@ -16,6 +16,8 @@ import {
 } from '../lib/types'
 import { Empty, Modal, PageHead, RangeBar } from '../ui/ui'
 import { useOffice } from './OfficeContext'
+import { ExpiryPill, useComplianceAlerts } from './Compliance'
+import { WARN_DAYS, expiryState } from '../lib/compliance'
 import {
   EmailComposer,
   LoadDetail,
@@ -52,11 +54,32 @@ export function StatusMonitor({ go }: { go: (page: string) => void }) {
   const loadIds = new Set(loads.map((l) => l.id))
   const pending = reqs.filter((r) => loadIds.has(r.load_id))
   const shown = ranged.filter((l) => filter === 'All' || l.status === filter)
+  const alerts = useComplianceAlerts()
+  const expiredCount = alerts.filter((a) => expiryState(a.expires) === 'expired').length
 
   return (
     <section className="stack">
       <PageHead title="Status monitor" sub={`${whose(scope, isOwner, nameOf, viewAs)} loads at a glance`} />
       <RangeBar value={range} onChange={setRange} />
+      {alerts.length > 0 && (
+        <div className="card pad" style={{ borderColor: expiredCount ? 'var(--danger)' : 'var(--amber)', borderWidth: 2 }}>
+          <div className="row between">
+            <b>
+              {expiredCount > 0 && `${expiredCount} expired`}
+              {expiredCount > 0 && alerts.length > expiredCount && ' · '}
+              {alerts.length > expiredCount && `${alerts.length - expiredCount} expiring within ${WARN_DAYS} days`}
+              <span className="muted" style={{ fontWeight: 400 }}>
+                {' '}
+                ({alerts.slice(0, 3).map((a) => `${a.what} · ${a.who}`).join(', ')}
+                {alerts.length > 3 ? ', …' : ''})
+              </span>
+            </b>
+            <button className="small" onClick={() => go('compliance')}>
+              View
+            </button>
+          </div>
+        </div>
+      )}
       {pending.length > 0 && (
         <div className="card pad" style={{ borderColor: 'var(--amber)', borderWidth: 2 }}>
           <div className="row between">
@@ -102,10 +125,13 @@ export function LoadManager() {
   const [q, setQ] = useState('')
   const [creating, setCreating] = useState(false)
   const [open, setOpen] = useState<Load | null>(null)
+  const [noOriginals, setNoOriginals] = useState(false)
   const needle = q.trim().toLowerCase()
+  const missingOriginals = loads.filter((l) => l.status === 'Empty' && !l.originals_received_at).length
   const shown = loads.filter(
     (l) =>
       inRange(l.pickup_date, range) &&
+      (!noOriginals || (l.status === 'Empty' && !l.originals_received_at)) &&
       (!needle ||
         [l.load_no, l.ref, l.broker, l.origin, l.dest, l.commodity].some((x) => x?.toLowerCase().includes(needle))),
   )
@@ -130,6 +156,10 @@ export function LoadManager() {
           onChange={(e) => setQ(e.target.value)}
           style={{ maxWidth: 280 }}
         />
+        <label className="check">
+          <input type="checkbox" checked={noOriginals} onChange={(e) => setNoOriginals(e.target.checked)} />
+          Delivered, originals not received ({missingOriginals})
+        </label>
       </div>
       <LoadTable loads={shown} onOpen={setOpen} />
       {creating && <NewLoadModal onClose={() => setCreating(false)} onCreated={setOpen} />}
@@ -354,7 +384,7 @@ export function Drivers() {
                 <th>Name</th>
                 <th>Phone</th>
                 <th>Truck / trailer</th>
-                <th>CDL</th>
+                <th>CDL / medical</th>
                 {isOwner && <th>Dispatcher</th>}
                 <th>App</th>
                 <th>Status</th>
@@ -376,7 +406,21 @@ export function Drivers() {
                       {d.truck || '—'} / {d.trailer || '—'}
                     </td>
                     <td className="nowrap">
-                      {d.cdl} {d.cdl_state}
+                      {d.cdl || d.cdl_state ? `${d.cdl ?? ''} ${d.cdl_state ?? ''}` : '—'}
+                      <div className="small-text">
+                        {d.cdl_expires ? (
+                          <>CDL <ExpiryPill date={d.cdl_expires} /></>
+                        ) : (
+                          <span className="muted">CDL date missing</span>
+                        )}
+                      </div>
+                      <div className="small-text">
+                        {d.medical_expires ? (
+                          <>Med <ExpiryPill date={d.medical_expires} /></>
+                        ) : (
+                          <span className="muted">Medical date missing</span>
+                        )}
+                      </div>
                     </td>
                     {isOwner && <td>{nameOf(d.dispatcher_id)}</td>}
                     <td className="nowrap">
@@ -435,6 +479,8 @@ function DriverForm({ driver, onClose }: { driver: Driver | null; onClose: () =>
     trailer: driver?.trailer ?? '',
     cdl: driver?.cdl ?? '',
     cdl_state: driver?.cdl_state ?? '',
+    cdl_expires: driver?.cdl_expires ?? '',
+    medical_expires: driver?.medical_expires ?? '',
     dispatcher_id: driver?.dispatcher_id ?? (isOwner ? (dispatchers[0]?.id ?? me.id) : me.id),
     status: driver?.status ?? 'Active',
     notes: driver?.notes ?? '',
@@ -480,6 +526,12 @@ function DriverForm({ driver, onClose }: { driver: Driver | null; onClose: () =>
           </label>
           <label>
             CDL state<input maxLength={2} value={d.cdl_state} onChange={set('cdl_state')} />
+          </label>
+          <label>
+            CDL expires<input type="date" value={d.cdl_expires} onChange={set('cdl_expires')} />
+          </label>
+          <label>
+            Medical card expires<input type="date" value={d.medical_expires} onChange={set('medical_expires')} />
           </label>
           {isOwner && (
             <label>

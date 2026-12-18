@@ -63,6 +63,8 @@ export interface Load {
   weight: string | null
   status: LoadStatus
   created_at: string
+  originals_received_at: string | null
+  originals_received_by: string | null
 }
 
 export interface Driver {
@@ -77,6 +79,8 @@ export interface Driver {
   trailer: string | null
   cdl: string | null
   cdl_state: string | null
+  cdl_expires: string | null
+  medical_expires: string | null
   status: 'Active' | 'Inactive'
   notes: string | null
 }
@@ -227,6 +231,19 @@ export interface DriverTimeOff {
   end_date: string
   kind: TimeOffKind
   note: string | null
+  created_by: string | null
+  created_at: string
+}
+
+export const COMPLIANCE_KINDS = ['Plates (IRP)', 'Registration', 'Insurance', 'Annual inspection', 'IFTA', 'Permit', 'Other'] as const
+export type ComplianceKind = (typeof COMPLIANCE_KINDS)[number]
+export interface ComplianceItem {
+  id: string
+  org_id: string
+  kind: ComplianceKind
+  unit: string
+  expires_on: string
+  notes: string | null
   created_by: string | null
   created_at: string
 }
