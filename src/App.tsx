@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { AuthProvider, useAuth } from './auth/AuthProvider'
+import { ChangePasswordModal, SetNewPassword } from './screens/Password'
 import { SignIn } from './screens/SignIn'
 import { CreateCarrier } from './screens/CreateCarrier'
 import { JoinCarrier } from './screens/JoinCarrier'
@@ -89,6 +90,7 @@ function useBadges() {
 function Office() {
   const { me, viewAs, setViewAs, nameOf, actAs, setActAs, drivers } = useOffice()
   const { org, signOut } = useAuth()
+  const [pwOpen, setPwOpen] = useState(false)
   const [page, setPage] = useState('monitor')
   const [menuOpen, setMenuOpen] = useState(false)
   const badges = useBadges()
@@ -133,9 +135,13 @@ function Office() {
         </nav>
         <div className="side-foot">
           <ThemeSelect />
+          <button className="small" onClick={() => setPwOpen(true)}>
+            Change password
+          </button>
           <button className="small" onClick={() => void signOut()}>
             Sign out
           </button>
+          {pwOpen && <ChangePasswordModal onClose={() => setPwOpen(false)} />}
         </div>
       </aside>
       <main className="main">
@@ -156,7 +162,7 @@ function Office() {
 }
 
 function Root() {
-  const { loading, session, profile } = useAuth()
+  const { loading, session, profile, resetLink } = useAuth()
   const [inviteToken, setInviteToken] = useState(() => captureInviteToken())
 
   // Someone already in a carrier doesn't need a leftover invite
@@ -168,7 +174,8 @@ function Root() {
   }, [profile, inviteToken])
 
   if (loading) return <div className="center muted">Loading…</div>
-  if (!session) return <SignIn inviteToken={inviteToken} />
+  if (!session) return <SignIn inviteToken={inviteToken} resetExpired={resetLink === 'expired'} />
+  if (resetLink === 'recovery') return <SetNewPassword />
   if (!profile)
     return inviteToken ? (
       <JoinCarrier token={inviteToken} onDismiss={() => setInviteToken(null)} />

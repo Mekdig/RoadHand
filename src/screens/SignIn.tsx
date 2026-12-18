@@ -2,14 +2,19 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { errorMessage, supabase } from '../lib/supabase'
 import { fetchInvite, inviteLink, type InviteInfo } from '../lib/invite'
 import { Logo } from '../ui/ui'
+import { MIN_PASSWORD, sendResetEmail } from '../lib/passwordReset'
 
-export function SignIn({ inviteToken }: { inviteToken: string | null }) {
+export function SignIn({ inviteToken, resetExpired }: { inviteToken: string | null; resetExpired?: boolean }) {
   const [invite, setInvite] = useState<InviteInfo | null>(null)
-  const [mode, setMode] = useState<'signin' | 'signup'>(inviteToken ? 'signup' : 'signin')
+  const [mode, setMode] = useState<'signin' | 'signup' | 'forgot'>(
+    resetExpired ? 'forgot' : inviteToken ? 'signup' : 'signin',
+  )
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(
+    resetExpired ? 'That reset link has expired or was already used. Enter your email to get a new one.' : null,
+  )
   const [notice, setNotice] = useState<string | null>(null)
 
   useEffect(() => {
@@ -31,7 +36,11 @@ export function SignIn({ inviteToken }: { inviteToken: string | null }) {
     setError(null)
     setNotice(null)
     try {
-      if (mode === 'signin') {
+      if (mode === 'forgot') {
+        await sendResetEmail(email)
+        // Same message whether or not the account exists, so emails can't be guessed
+        setNotice('If an account uses that email, a reset link is on its way. Check your inbox (and spam).')
+      } else if (mode === 'signin') {
         const { error } = await supabase.auth.signInWithPassword({ email, password })
         if (error) throw error
       } else {
@@ -49,6 +58,12 @@ export function SignIn({ inviteToken }: { inviteToken: string | null }) {
     } finally {
       setBusy(false)
     }
+  }
+
+  function switchTo(m: 'signin' | 'signup' | 'forgot') {
+    setMode(m)
+    setError(null)
+    setNotice(null)
   }
 
   const liveInvite = invite && invite.status === 'Pending' && !invite.expired
@@ -69,42 +84,47 @@ export function SignIn({ inviteToken }: { inviteToken: string | null }) {
             carrier owner for a new one.
           </p>
         ) : (
-          <p className="muted">{mode === 'signin' ? 'Sign in to your carrier' : 'Create your account'}</p>
+          <p className="muted">
+            {mode === 'signin'
+              ? 'Sign in to your carrier'
+              : mode === 'forgot'
+                ? "Reset your password. We'll email you a link."
+                : 'Create your account'}
+          </p>
         )}
 
         <label>
           Email
           <input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
         </label>
-        <label>
-          Password
-          <input
-            type="password"
-            autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
-            required
-            minLength={6}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        </label>
+        {mode !== 'forgot' && (
+          <label>
+            Password
+            <input
+              type="password"
+              autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+              required
+              minLength={mode === 'signup' ? MIN_PASSWORD : 6}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </label>
+        )}
+        {mode === 'signin' && (
+          <button type="button" className="link" style={{ alignSelf: 'flex-end', marginTop: -6 }} onClick={() => switchTo('forgot')}>
+            Forgot password?
+          </button>
+        )}
 
         {error && <p className="error">{error}</p>}
         {notice && <p className="notice">{notice}</p>}
 
         <button className="primary" type="submit" disabled={busy}>
-          {busy ? 'Please wait…' : mode === 'signin' ? 'Sign in' : 'Create account'}
+          {busy ? 'Please wait…' : mode === 'signin' ? 'Sign in' : mode === 'forgot' ? 'Email me a reset link' : 'Create account'}
         </button>
 
-        <button
-          type="button"
-          className="link"
-          onClick={() => {
-            setMode(mode === 'signin' ? 'signup' : 'signin')
-            setError(null)
-            setNotice(null)
-          }}
-        >
-          {mode === 'signin' ? 'New here? Create an account' : 'Already have an account? Sign in'}
+        <button type="button" className="link" onClick={() => switchTo(mode === 'signin' ? 'signup' : 'signin')}>
+          {mode === 'signin' ? 'New here? Create an account' : mode === 'forgot' ? 'Back to sign in' : 'Already have an account? Sign in'}
         </button>
       </form>
     </div>

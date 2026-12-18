@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { ChangePasswordModal } from '../screens/Password'
 import { useAuth } from '../auth/AuthProvider'
 import { supabase, errorMessage } from '../lib/supabase'
 import { useLive } from '../lib/useLive'
@@ -31,6 +32,7 @@ type Tab = 'load' | 'docs' | 'requests' | 'chat'
  */
 export function DriverApp({ actingFor, onExit }: { actingFor?: Driver; onExit?: () => void }) {
   const { profile, refreshProfile, signOut } = useAuth()
+  const [pwOpen, setPwOpen] = useState(false)
   const me = profile!
   const acting = !!actingFor
   const [lang, setLang] = useState(acting ? 'en' : me.lang || 'en')
@@ -117,9 +119,22 @@ export function DriverApp({ actingFor, onExit }: { actingFor?: Driver; onExit?: 
           {!acting && (
             <>
               <ThemeSelect />
+              <button className="small" onClick={() => setPwOpen(true)}>
+                {t('password')}
+              </button>
               <button className="small" onClick={() => void signOut()}>
                 {t('signout')}
               </button>
+              {pwOpen && (
+                <ChangePasswordModal
+                  onClose={() => setPwOpen(false)}
+                  labels={{
+                    title: t('pw_title'), current: t('pw_current'), next: t('pw_new'), confirm: t('pw_confirm'),
+                    mismatch: t('pw_mismatch'), short: t('pw_short'), wrongCurrent: t('pw_wrong'), save: t('pw_save'),
+                    saving: t('saving'), done: t('pw_done'), cancel: t('pw_cancel'),
+                  }}
+                />
+              )}
             </>
           )}
         </div>
