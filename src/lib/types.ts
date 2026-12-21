@@ -379,9 +379,9 @@ export interface SettlementLine {
   total?: number | null
   /** Shared expense: the driver's % of `total` (the truck pays the rest) */
   share?: number | null
-  /** Extra pay that is a reimbursement (non-taxable), e.g. lumper paid by the driver */
+  /** Additional pay line that is a reimbursement (non-taxable), e.g. lumper paid by the driver */
   nontaxable?: boolean
-  /** Date of an extra pay or deduction line */
+  /** Date of an additional pay, reimbursement or deduction line */
   date?: string | null
   note?: string | null
   amount: number

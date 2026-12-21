@@ -940,7 +940,8 @@ function drawSettlement(doc: Doc, autoTable: AutoTable, st: Settlement, driverNa
   y += 76
 
   const loads = st.lines.filter((l) => l.kind === 'load')
-  const extras = st.lines.filter((l) => l.kind === 'add')
+  const extras = st.lines.filter((l) => l.kind === 'add' && !l.nontaxable)
+  const reimbs = st.lines.filter((l) => l.kind === 'add' && l.nontaxable)
   const deds = st.lines.filter((l) => l.kind === 'deduct')
   const sumOf = (xs: typeof st.lines) => xs.reduce((a, l) => a + Number(l.amount), 0)
   const showRate = loads.some((l) => l.rate != null)
@@ -999,7 +1000,6 @@ function drawSettlement(doc: Doc, autoTable: AutoTable, st: Settlement, driverNa
       head: [[title, 'DATE', 'NOTES', { content: 'AMOUNT', styles: R }]],
       body: xs.map((l) => [
         l.description +
-          (l.nontaxable ? ' (reimbursement)' : '') +
           (l.share != null && Number(l.share) !== 100 ? ` (${Number(l.share)}% of ${money(Number(l.total ?? 0))})` : ''),
         short(l.date),
         l.note ?? '',
@@ -1010,7 +1010,8 @@ function drawSettlement(doc: Doc, autoTable: AutoTable, st: Settlement, driverNa
     })
     y = lastY() + 16
   }
-  if (extras.length) items('EXTRA PAY', extras, 'Total extra pay', false)
+  if (extras.length) items('ADDITIONAL PAY', extras, 'Total additional pay', false)
+  if (reimbs.length) items('REIMBURSEMENTS (NON-TAXABLE)', reimbs, 'Total reimbursements', false)
   if (deds.length) items('EXPENSES & DEDUCTIONS', deds, 'Total expenses & deductions', true)
 
   // Summary box

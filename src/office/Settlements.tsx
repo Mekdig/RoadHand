@@ -19,7 +19,8 @@ import { Empty, Modal, PageHead } from '../ui/ui'
 import { useOffice } from './OfficeContext'
 import { useInvoiceSettings } from './Invoices'
 
-const EXTRA_PAY = ['Detention', 'Layover', 'Lumper reimbursement', 'TONU', 'Bonus', 'Reimbursement', 'Stop pay']
+const ADDITIONAL_PAY = ['Detention', 'Layover', 'TONU', 'Bonus', 'Stop pay', 'Breakdown pay']
+const REIMBURSEMENTS = ['Lumper', 'Tolls', 'Scale ticket', 'Parking', 'Repair', 'Fuel', 'Trailer wash']
 const DEDUCTIONS = ['Fuel advance', 'Cash advance', 'Insurance', 'ELD', 'Escrow', 'Trailer rental', 'Tolls', 'Fuel']
 
 const fmtDay = (iso: string) => {
@@ -171,7 +172,7 @@ export function Settlements() {
     <div className="stack">
       <PageHead
         title="Driver settlements"
-        sub="Pay statements built from each driver's delivered loads, plus extra pay and deductions."
+        sub="Pay statements built from each driver's delivered loads, plus additional pay, reimbursements and deductions."
         actions={
           !readOnly &&
           tab !== 'pay' &&
@@ -362,7 +363,7 @@ function settlementCsv(s: Settlement, driverName: string, ytd: number) {
     [],
     ['Type', 'Load / item', 'Pickup date', 'Delivery date', 'Date', 'Rate', 'After dispatch fee', 'Loaded miles', 'Notes', 'Amount'],
     ...s.lines.map((l) => [
-      l.kind === 'load' ? 'Load' : l.kind === 'add' ? 'Extra pay' : 'Deduction',
+      l.kind === 'load' ? 'Load' : l.kind === 'add' ? (l.nontaxable ? 'Reimbursement' : 'Additional pay') : 'Deduction',
       l.description.replace(/\s*→\s*/g, ' to '),
       l.pickup_date ?? '',
       l.delivery_date ?? '',
@@ -588,6 +589,8 @@ function SettlementEditor({
 
   const loadRows = lines.map((l, i) => ({ l, i })).filter(({ l }) => l.kind === 'load')
   const extraRows = lines.map((l, i) => ({ l, i })).filter(({ l }) => l.kind === 'add')
+  const addlRows = extraRows.filter(({ l }) => !l.nontaxable)
+  const reimbRows = extraRows.filter(({ l }) => l.nontaxable)
   const dedRows = lines.map((l, i) => ({ l, i })).filter(({ l }) => l.kind === 'deduct')
   const sum = (xs: { l: SettlementLine }[]) => round2(xs.reduce((a, { l }) => a + (Number(l.amount) || 0), 0))
   const gross = round2(sum(loadRows) + sum(extraRows))
@@ -734,25 +737,10 @@ function SettlementEditor({
                 ) : (
                   l.description
                 )}
-                {l.kind === 'add' &&
-                  (editable ? (
-                    <label className="row small-text" style={{ gap: 4, flexDirection: 'row', justifyContent: 'flex-start', marginTop: 4 }}>
-                      <input
-                        type="checkbox"
-                        style={{ width: 'auto' }}
-                        aria-label={`${l.description || 'Extra pay'} is a reimbursement`}
-                        checked={!!l.nontaxable}
-                        onChange={(e) => patch(i, { nontaxable: e.target.checked })}
-                      />
-                      Reimbursement (non-taxable)
-                    </label>
-                  ) : (
-                    l.nontaxable && <div className="muted small-text">Reimbursement (non-taxable)</div>
-                  ))}
               </td>
               <td>
                 {editable ? (
-                  <input aria-label="Notes" maxLength={200} placeholder="e.g. December insurance" value={l.note ?? ''} onChange={(e) => patch(i, { note: e.target.value || null })} />
+                  <input aria-label="Notes" maxLength={200} placeholder={list === 'stl-reimb' ? 'e.g. Receipt #1234' : list === 'stl-extra' ? 'e.g. 4 hrs at receiver' : 'e.g. December insurance'} value={l.note ?? ''} onChange={(e) => patch(i, { note: e.target.value || null })} />
                 ) : (
                   <span className="small-text">{l.note}</span>
                 )}
@@ -819,7 +807,12 @@ function SettlementEditor({
         </div>
 
         <datalist id="stl-extra">
-          {EXTRA_PAY.map((x) => (
+          {ADDITIONAL_PAY.map((x) => (
+            <option key={x} value={x} />
+          ))}
+        </datalist>
+        <datalist id="stl-reimb">
+          {REIMBURSEMENTS.map((x) => (
             <option key={x} value={x} />
           ))}
         </datalist>
@@ -925,14 +918,30 @@ function SettlementEditor({
           </div>
         )}
 
-        {(editable || extraRows.length > 0) && (
+        {(editable || addlRows.length > 0) && (
           <>
-            <h3>Extra pay</h3>
-            {itemTable(extraRows, 'stl-extra', 'None. Add detention, layover, bonus or reimbursements here.')}
+            <h3>Additional pay</h3>
+            {itemTable(addlRows, 'stl-extra', 'None. Add detention, layover, TONU or a bonus here.')}
             {editable && (
               <div>
                 <button className="small" onClick={() => setLines((xs) => [...xs, { kind: 'add', description: '', date: end, amount: 0 }])}>
-                  + Extra pay
+                  + Additional pay
+                </button>
+              </div>
+            )}
+          </>
+        )}
+
+        {(editable || reimbRows.length > 0) && (
+          <>
+            <h3>
+              Reimbursements <span className="muted small-text">(non-taxable: money the driver paid out of pocket)</span>
+            </h3>
+            {itemTable(reimbRows, 'stl-reimb', 'None. Add lumper, tolls, scale tickets or repairs the driver paid for.')}
+            {editable && (
+              <div>
+                <button className="small" onClick={() => setLines((xs) => [...xs, { kind: 'add', nontaxable: true, description: '', date: end, amount: 0 }])}>
+                  + Reimbursement
                 </button>
               </div>
             )}
@@ -985,10 +994,16 @@ function SettlementEditor({
               <span className="muted">Load pay</span>
               <span>{money(sum(loadRows))}</span>
             </div>
-            {extraRows.length > 0 && (
+            {addlRows.length > 0 && (
               <div className="row between">
-                <span className="muted">Extra pay</span>
-                <span>{money(sum(extraRows))}</span>
+                <span className="muted">Additional pay</span>
+                <span>{money(sum(addlRows))}</span>
+              </div>
+            )}
+            {reimbRows.length > 0 && (
+              <div className="row between">
+                <span className="muted">Reimbursements</span>
+                <span>{money(sum(reimbRows))}</span>
               </div>
             )}
             <div className="row between">
@@ -1762,15 +1777,15 @@ function RunView({
     saveBlob(new Blob(['\ufeff' + lines.map((l) => l.map(q).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' }), `Pay period ${r.number}.csv`)
   }
 
-  // Summary: expenses and extra pay grouped by name
-  const group = (kind: 'deduct' | 'add') => {
+  // Summary: expenses, additional pay and reimbursements grouped by name
+  const group = (kind: 'deduct' | 'add' | 'reimb') => {
     const m = new Map<string, { n: number; total: number }>()
     for (const s of xs)
-      for (const l of s.lines.filter((x) => x.kind === kind)) {
+      for (const l of s.lines.filter((x) => (kind === 'reimb' ? x.kind === 'add' && x.nontaxable : kind === 'add' ? x.kind === 'add' && !x.nontaxable : x.kind === 'deduct'))) {
         const k = l.description.trim() || 'Other'
         const g = m.get(k) ?? { n: 0, total: 0 }
         g.n += 1
-        g.total = round2(g.total + Number(l.amount))
+        g.total = round2(g.total + Number(kind === 'deduct' ? (l.total ?? l.amount) : l.amount))
         m.set(k, g)
       }
     return [...m.entries()].sort((a, b) => b[1].total - a[1].total)
@@ -1945,13 +1960,33 @@ function RunView({
               <table>
                 <thead>
                   <tr>
-                    <th>Extra pay &amp; allowances</th>
+                    <th>Additional pay</th>
                     <th style={{ textAlign: 'right' }}>Records</th>
                     <th style={{ textAlign: 'right' }}>Total</th>
                   </tr>
                 </thead>
                 <tbody>
                   {group('add').map(([k, g]) => (
+                    <tr key={k}>
+                      <td>{k}</td>
+                      <td style={{ textAlign: 'right' }}>{g.n}</td>
+                      <td style={{ textAlign: 'right' }}>{money(g.total)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {group('reimb').length > 0 && (
+              <table>
+                <thead>
+                  <tr>
+                    <th>Reimbursements</th>
+                    <th style={{ textAlign: 'right' }}>Records</th>
+                    <th style={{ textAlign: 'right' }}>Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {group('reimb').map(([k, g]) => (
                     <tr key={k}>
                       <td>{k}</td>
                       <td style={{ textAlign: 'right' }}>{g.n}</td>
