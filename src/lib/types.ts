@@ -277,6 +277,9 @@ export interface BillOfSale {
   factor_name: string
   invoice_count: number
   total: number
+  status: 'Pending' | 'Paid' | 'Void'
+  paid_at: string | null
+  notes: string | null
   created_by: string | null
   created_at: string
 }
@@ -303,6 +306,8 @@ export interface Invoice {
   paid_at: string | null
   voided_at: string | null
   bill_of_sale_id: string | null
+  /** Why it came off a bill of sale, e.g. "Held by factoring company (BOS-1001)" */
+  factor_note?: string | null
   created_by: string | null
   created_at: string
 }

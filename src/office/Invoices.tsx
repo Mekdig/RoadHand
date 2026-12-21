@@ -268,6 +268,13 @@ export function NewBillOfSale({
   )
 }
 
+export function BosPill({ b }: { b: BillOfSale }) {
+  const cls = b.status === 'Paid' ? 'pill ok' : b.status === 'Void' ? 'pill' : 'pill warn'
+  return <span className={cls}>{b.status === 'Pending' ? 'Pending payment' : b.status}</span>
+}
+
+type BosFilter = 'Pending' | 'Paid' | 'Void' | 'All'
+
 export function BillsOfSale({
   bills,
   invoices,
@@ -277,50 +284,333 @@ export function BillsOfSale({
   invoices: Invoice[]
   loadOf: (id: string) => Load | undefined
 }) {
+  const { readOnly } = useOffice()
   const makePdf = useBosPdf()
+  const [filter, setFilter] = useState<BosFilter>('Pending')
+  const [openId, setOpenId] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  const shown = bills.filter((b) => filter === 'All' || b.status === filter)
+  const count = (st: BosFilter) => bills.filter((b) => st === 'All' || b.status === st).length
+  const open = bills.find((b) => b.id === openId)
+
+  async function markPaid(b: BillOfSale) {
+    if (!confirm(`Mark ${b.number} paid? Its ${b.invoice_count} unpaid invoice(s) will be marked paid too.`)) return
+    setErr(null)
+    const { error } = await supabase.rpc('bos_set_status', { p_bos: b.id, p_status: 'Paid' })
+    if (error) setErr(errorMessage(error))
+  }
+
   return (
     <div className="stack">
-      <h3>Bills of sale</h3>
-      {err && <p className="error">{err}</p>}
-      <div className="card table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Number</th>
-              <th>Sold to</th>
-              <th>Date</th>
-              <th>Invoices</th>
-              <th style={{ textAlign: 'right' }}>Total</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {bills.map((b) => (
-              <tr key={b.id}>
-                <td>
-                  <b>{b.number}</b>
-                </td>
-                <td>{b.factor_name}</td>
-                <td className="small-text nowrap">{new Date(b.created_at).toLocaleDateString()}</td>
-                <td>{b.invoice_count}</td>
-                <td style={{ textAlign: 'right' }}>{money(Number(b.total))}</td>
-                <td style={{ textAlign: 'right' }}>
-                  <button
-                    className="small"
-                    onClick={() =>
-                      void makePdf(b, invoices.filter((i) => i.bill_of_sale_id === b.id), loadOf).catch((e) => setErr(errorMessage(e)))
-                    }
-                  >
-                    Download PDF
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <div className="row between">
+        <h3>Bills of sale</h3>
+        <div className="row">
+          {(['Pending', 'Paid', 'Void', 'All'] as BosFilter[]).map((f) => (
+            <button key={f} className={filter === f ? 'small primary' : 'small'} onClick={() => setFilter(f)}>
+              {f === 'Pending' ? 'Pending payment' : f} ({count(f)})
+            </button>
+          ))}
+        </div>
       </div>
+      {err && <p className="error">{err}</p>}
+      {shown.length === 0 ? (
+        <Empty>No bills of sale here.</Empty>
+      ) : (
+        <div className="card table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Number</th>
+                <th>Sold to</th>
+                <th>Date</th>
+                <th>Invoices</th>
+                <th style={{ textAlign: 'right' }}>Total</th>
+                <th>Status</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((b) => (
+                <tr key={b.id} className="click" onClick={() => setOpenId(b.id)}>
+                  <td>
+                    <b>{b.number}</b>
+                    {b.notes && <div className="muted small-text">{b.notes}</div>}
+                  </td>
+                  <td>{b.factor_name}</td>
+                  <td className="small-text nowrap">{new Date(b.created_at).toLocaleDateString()}</td>
+                  <td>{b.invoice_count}</td>
+                  <td style={{ textAlign: 'right' }}>{money(Number(b.total))}</td>
+                  <td>
+                    <BosPill b={b} />
+                    {b.paid_at && <div className="muted small-text">{new Date(b.paid_at).toLocaleDateString()}</div>}
+                  </td>
+                  <td className="nowrap" style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
+                    <button className="small" onClick={() => setOpenId(b.id)}>
+                      View
+                    </button>{' '}
+                    {!readOnly && b.status === 'Pending' && b.invoice_count > 0 && (
+                      <button className="small primary" onClick={() => void markPaid(b)}>
+                        Mark paid
+                      </button>
+                    )}{' '}
+                    {b.status !== 'Void' && (
+                      <button
+                        className="small"
+                        onClick={() =>
+                          void makePdf(b, invoices.filter((i) => i.bill_of_sale_id === b.id), loadOf).catch((e) => setErr(errorMessage(e)))
+                        }
+                      >
+                        PDF
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {open && <BosDetail bos={open} bills={bills} invoices={invoices} loadOf={loadOf} onClose={() => setOpenId(null)} />}
     </div>
+  )
+}
+
+const REMOVE_REASONS = ['Held by factoring company', 'Denied by factoring company', 'Paperwork missing', 'Other']
+
+function BosDetail({
+  bos: b,
+  bills,
+  invoices,
+  loadOf,
+  onClose,
+}: {
+  bos: BillOfSale
+  bills: BillOfSale[]
+  invoices: Invoice[]
+  loadOf: (id: string) => Load | undefined
+  onClose: () => void
+}) {
+  const { readOnly } = useOffice()
+  const makePdf = useBosPdf()
+  const [factor, setFactor] = useState(b.factor_name)
+  const [notes, setNotes] = useState(b.notes ?? '')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const [msg, setMsg] = useState<string | null>(null)
+  const [removing, setRemoving] = useState<Invoice | null>(null)
+  const [reason, setReason] = useState(REMOVE_REASONS[0])
+  const [otherReason, setOtherReason] = useState('')
+  const rows = invoices
+    .filter((i) => i.bill_of_sale_id === b.id)
+    .sort((a, c) => a.number.localeCompare(c.number, undefined, { numeric: true }))
+  const paid = rows.filter((i) => i.status === 'Paid')
+  const targets = bills.filter((x) => x.id !== b.id && x.status === 'Pending')
+  const live = b.status !== 'Void' && !readOnly
+  const edited = factor.trim() !== b.factor_name || (notes.trim() || null) !== (b.notes ?? null)
+
+  async function run(fn: () => PromiseLike<{ error: unknown }>, done?: string) {
+    setBusy(true)
+    setErr(null)
+    setMsg(null)
+    const { error } = await fn()
+    setBusy(false)
+    if (error) setErr(errorMessage(error))
+    else if (done) setMsg(done)
+  }
+  const setStatus = (st: 'Pending' | 'Paid' | 'Void', done: string) =>
+    run(() => supabase.rpc('bos_set_status', { p_bos: b.id, p_status: st }), done)
+  const setInvoice = (i: Invoice, status: 'Paid' | 'Sent') =>
+    run(() => supabase.from('invoices').update({ status }).eq('id', i.id), `${i.number} marked ${status === 'Paid' ? 'paid' : 'unpaid'}.`)
+  const move = (i: Invoice, target: string) => {
+    const t = bills.find((x) => x.id === target)
+    return run(() => supabase.rpc('bos_move_invoice', { p_invoice: i.id, p_target: target }), `${i.number} moved to ${t?.number}.`)
+  }
+  async function confirmRemove() {
+    if (!removing) return
+    const why = reason === 'Other' ? otherReason.trim() || 'Removed' : reason
+    await run(
+      () => supabase.rpc('bos_remove_invoice', { p_invoice: removing.id, p_reason: why }),
+      `${removing.number} is back in "Ready to factor" so it can go on your next bill of sale.`,
+    )
+    setRemoving(null)
+  }
+
+  return (
+    <Modal title={`Bill of sale ${b.number}`} onClose={onClose} wide>
+      <div className="stack">
+        <div className="row between">
+          <div className="row">
+            <BosPill b={b} />
+            <span className="muted small-text">
+              Created {new Date(b.created_at).toLocaleDateString()}
+              {b.paid_at ? ` · paid ${new Date(b.paid_at).toLocaleDateString()}` : ''}
+            </span>
+          </div>
+          <span>
+            {b.invoice_count} invoice{b.invoice_count === 1 ? '' : 's'} · <b style={{ fontSize: 18 }}>{money(Number(b.total))}</b>
+          </span>
+        </div>
+
+        <div className="grid2">
+          <label>
+            Sold to (factoring company)
+            <input disabled={!live} maxLength={120} value={factor} onChange={(e) => setFactor(e.target.value)} />
+          </label>
+          <label>
+            Notes
+            <input disabled={!live} maxLength={500} placeholder="e.g. Funded 3 of 4, 1 held for POD" value={notes} onChange={(e) => setNotes(e.target.value)} />
+          </label>
+        </div>
+        {live && edited && (
+          <div>
+            <button className="small" disabled={busy} onClick={() => void run(() => supabase.rpc('bos_update', { p_bos: b.id, p_factor: factor, p_notes: notes }), 'Saved.')}>
+              Save changes
+            </button>
+          </div>
+        )}
+
+        {rows.length === 0 ? (
+          <Empty>{b.status === 'Void' ? 'This bill of sale was voided; its invoices went back to Ready to factor.' : 'No invoices left on this bill of sale.'}</Empty>
+        ) : (
+          <div className="card table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Invoice</th>
+                  <th>Load</th>
+                  <th>Bill to</th>
+                  <th style={{ textAlign: 'right' }}>Amount</th>
+                  <th>Status</th>
+                  {live && <th></th>}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((i) => {
+                  const l = loadOf(i.load_id)
+                  return (
+                    <tr key={i.id}>
+                      <td>
+                        <b>{i.number}</b>
+                        {i.factor_note && <div className="muted small-text">{i.factor_note}</div>}
+                      </td>
+                      <td className="nowrap">
+                        {l?.load_no} <span className="muted small-text">{l?.ref}</span>
+                      </td>
+                      <td>{i.bill_to_name}</td>
+                      <td style={{ textAlign: 'right' }}>{money(Number(i.total))}</td>
+                      <td>
+                        <span className={i.status === 'Paid' ? 'pill ok' : 'pill warn'}>{i.status === 'Paid' ? 'Paid' : 'Pending'}</span>
+                      </td>
+                      {live && (
+                        <td className="nowrap" style={{ textAlign: 'right' }}>
+                          {i.status === 'Paid' ? (
+                            <button className="small" disabled={busy} onClick={() => void setInvoice(i, 'Sent')}>
+                              Undo paid
+                            </button>
+                          ) : (
+                            <>
+                              <button className="small primary" disabled={busy} onClick={() => void setInvoice(i, 'Paid')}>
+                                Mark paid
+                              </button>{' '}
+                              <button className="small" disabled={busy} onClick={() => setRemoving(i)}>
+                                Remove
+                              </button>{' '}
+                              {targets.length > 0 && (
+                                <select
+                                  aria-label={`Move ${i.number} to`}
+                                  className="small"
+                                  style={{ width: 'auto' }}
+                                  value=""
+                                  disabled={busy}
+                                  onChange={(e) => e.target.value && void move(i, e.target.value)}
+                                >
+                                  <option value="">Move to…</option>
+                                  {targets.map((t) => (
+                                    <option key={t.id} value={t.id}>
+                                      {t.number}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                            </>
+                          )}
+                        </td>
+                      )}
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {removing && (
+          <div className="card pad stack" style={{ borderColor: 'var(--burg)' }}>
+            <b>
+              Remove {removing.number} ({money(Number(removing.total))}) from {b.number}?
+            </b>
+            <p className="muted small-text">It goes back to "Ready to factor" with this note, so you can add it to your next bill of sale.</p>
+            <div className="grid2">
+              <label>
+                Reason
+                <select value={reason} onChange={(e) => setReason(e.target.value)}>
+                  {REMOVE_REASONS.map((r) => (
+                    <option key={r}>{r}</option>
+                  ))}
+                </select>
+              </label>
+              {reason === 'Other' && (
+                <label>
+                  Describe it
+                  <input maxLength={120} value={otherReason} onChange={(e) => setOtherReason(e.target.value)} />
+                </label>
+              )}
+            </div>
+            <div className="actions">
+              <button className="ghost" onClick={() => setRemoving(null)}>
+                Cancel
+              </button>
+              <button className="primary" disabled={busy} onClick={() => void confirmRemove()}>
+                Remove from {b.number}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {b.status === 'Pending' && rows.length > 0 && paid.length === rows.length && live && (
+          <p className="notice">Every invoice on it is paid. Mark the bill of sale paid to close it.</p>
+        )}
+        {err && <p className="error">{err}</p>}
+        {msg && <p className="notice">{msg}</p>}
+
+        <div className="actions" style={{ flexWrap: 'wrap' }}>
+          {b.status !== 'Void' && (
+            <button className="ghost" onClick={() => void makePdf(b, rows, loadOf).catch((e) => setErr(errorMessage(e)))}>
+              Download PDF
+            </button>
+          )}
+          {live && b.status === 'Pending' && paid.length === 0 && (
+            <button
+              className="ghost danger"
+              disabled={busy}
+              onClick={() => confirm(`Void ${b.number}? Its invoices go back to Ready to factor.`) && void setStatus('Void', `${b.number} voided.`)}
+            >
+              Void
+            </button>
+          )}
+          {live && b.status === 'Paid' && (
+            <button className="ghost" disabled={busy} onClick={() => void setStatus('Pending', `${b.number} is pending again; its invoices are unpaid.`)}>
+              Mark pending
+            </button>
+          )}
+          {live && b.status === 'Pending' && rows.length > 0 && (
+            <button className="primary" disabled={busy} onClick={() => void setStatus('Paid', `${b.number} marked paid, with all its invoices.`)}>
+              Mark bill of sale paid
+            </button>
+          )}
+        </div>
+      </div>
+    </Modal>
   )
 }
 
