@@ -62,10 +62,10 @@ const PAGES: Page[] = [
 ]
 
 function TeamPage() {
-  const { isOwner } = useOffice()
+
   return (
     <div className="stack">
-      {isOwner ? <TeamTab /> : <h1>Team</h1>}
+      <TeamTab />
       <AccessPanel />
     </div>
   )

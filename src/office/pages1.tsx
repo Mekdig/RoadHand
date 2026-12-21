@@ -3,7 +3,7 @@ import { supabase, errorMessage } from '../lib/supabase'
 import { useLive } from '../lib/useLive'
 import { fmtDateTime, inRange, type DateRange } from '../lib/format'
 import { openDoc, uploadLoadDoc } from '../lib/docs'
-import { inviteLink } from '../lib/invite'
+import { emailInvite, inviteLink } from '../lib/invite'
 import { GUESS_LABELS, parseRateCon, pdfLines, type RateConGuess } from '../lib/ratecon'
 import {
   LOAD_FLOW,
@@ -328,11 +328,12 @@ interface Invite {
 }
 
 export function Drivers() {
-  const { drivers, scope, readOnly, canEdit, nameOf, people, isOwner, setActAs } = useOffice()
+  const { drivers, scope, readOnly, canEdit, nameOf, people, isOwner, setActAs, me } = useOffice()
   const shown = drivers.filter((d) => !scope || d.dispatcher_id === scope)
   const [edit, setEdit] = useState<Driver | 'new' | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [copied, setCopied] = useState<string | null>(null)
+  const [sentTo, setSentTo] = useState<string | null>(null)
   const { rows: invites } = useLive<Invite>(['invites'], () =>
     supabase.from('invites').select('id,email,token,status,driver_id,expires_at').eq('role', 'driver').eq('status', 'Pending'),
   )
@@ -343,11 +344,15 @@ export function Drivers() {
     if (!d.email) return setErr(`Add an email for ${d.name} first (Edit).`)
     const { data, error } = await supabase
       .from('invites')
-      .insert({ org_id: d.org_id, email: d.email.trim().toLowerCase(), name: d.name, role: 'driver', driver_id: d.id })
-      .select('token')
-      .single<{ token: string }>()
+      .insert({ org_id: d.org_id, email: d.email.trim().toLowerCase(), name: d.name, role: 'driver', driver_id: d.id, invited_by: me.id })
+      .select('id, token')
+      .single<{ id: string; token: string }>()
     if (error) return setErr(error.code === '23505' ? 'There is already a pending invite for that email.' : errorMessage(error))
-    await copy(data.token)
+    const why = await emailInvite(data.id)
+    if (why) {
+      setErr(`Invite not emailed (${why}). The link was copied instead; send it by text or email.`)
+      await copy(data.token)
+    } else setSentTo(d.email)
   }
   async function copy(token: string) {
     try {
@@ -374,6 +379,7 @@ export function Drivers() {
       />
       {err && <p className="error">{err}</p>}
       {copied && <div className="notice">Invite link copied. Send it to the driver by text or email.</div>}
+      {sentTo && <div className="notice">Driver invite emailed to {sentTo}.</div>}
       {shown.length === 0 ? (
         <Empty>No drivers yet.</Empty>
       ) : (
