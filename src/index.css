@@ -285,3 +285,45 @@ td.nowrap { white-space: nowrap; }
 .sched-bar { align-self: center; }
 .sched-driver { align-self: center; }
 .pill.bad { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); border-color: transparent; }
+
+/* ---------- Dashboards ---------- */
+.dash-hero { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap;
+  padding: 20px 22px; border-radius: 14px; border: 1px solid var(--line);
+  background: linear-gradient(120deg, var(--burg-bg), transparent 70%), var(--card); }
+.dash-switch { display: inline-flex; background: var(--soft); border: 1px solid var(--line); border-radius: 99px; padding: 3px; gap: 2px; flex-wrap: wrap; }
+.dash-switch button { border: 0; background: transparent; border-radius: 99px; padding: 6px 14px; font-weight: 600; color: var(--muted); }
+.dash-switch button.on { background: var(--burg); color: #fff; }
+.dash-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.dash-tile { text-align: start; display: flex; flex-direction: column; gap: 4px; min-height: 96px; }
+button.dash-tile { cursor: pointer; font: inherit; color: inherit; }
+button.dash-tile:hover { border-color: var(--burg); }
+.dash-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+.dash-panel h3 { margin: 0; }
+.dash-pipe { display: grid; grid-template-columns: repeat(5, minmax(130px, 1fr)); gap: 10px; overflow-x: auto; }
+.dash-pipe-col { display: flex; flex-direction: column; gap: 6px; background: var(--soft); border-radius: 10px; padding: 10px; min-height: 90px; }
+.dash-chip { text-align: start; font: inherit; font-size: 12px; border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 5px 8px; cursor: pointer; color: inherit; }
+.dash-chip:hover { border-color: var(--burg); }
+.dash-timeline { list-style: none; margin: 0; padding: 0 0 0 14px; border-inline-start: 2px dashed var(--line); display: flex; flex-direction: column; gap: 10px; }
+.dash-timeline li { position: relative; }
+.dash-timeline li::before { content: ''; position: absolute; inset-inline-start: -21px; top: 4px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--burg); background: var(--card); }
+.dash-timeline li.del::before { background: var(--burg); }
+.dash-todo { display: flex; align-items: center; gap: 8px; text-align: start; font: inherit; background: var(--soft); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; cursor: pointer; color: inherit; }
+.dash-todo:hover { border-color: var(--burg); }
+.dash-drivers { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.dash-driver { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.dash-cols { display: flex; align-items: flex-end; gap: 8px; height: 170px; padding-top: 18px; }
+.dash-col { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; min-width: 0; }
+.dash-col-bar { width: 100%; max-width: 38px; background: var(--burg); border-radius: 4px 4px 0 0; }
+.dash-col-val { font-size: 10px; color: var(--muted); white-space: nowrap; }
+.dash-col-label { font-size: 10px; color: var(--muted); white-space: nowrap; }
+.dash-col:hover .dash-col-bar { opacity: 1 !important; }
+.dash-track { height: 8px; background: var(--soft); border-radius: 99px; overflow: hidden; margin-top: 4px; }
+.dash-fill { height: 100%; background: var(--burg); border-radius: 99px; }
+.dash-aging { display: flex; height: 22px; border-radius: 6px; overflow: hidden; gap: 2px; }
+.dash-aging > div { background: var(--burg); min-width: 6px; }
+.dash-aging-legend { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.dash-aging-legend > div { display: flex; align-items: center; gap: 6px; }
+.dash-swatch { width: 12px; height: 12px; border-radius: 3px; background: var(--burg); display: inline-block; }
+.dash-timeline button.link, .dash-driver button.link { color: var(--fg); text-align: start; padding: 0; }
+.dash-timeline button.link b { color: var(--burg); }
+.dash-driver button.link:hover, .dash-timeline button.link:hover { text-decoration: underline; }
