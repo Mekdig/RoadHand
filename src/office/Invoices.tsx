@@ -35,6 +35,9 @@ export function useInvoiceSettings() {
   return { ...DEFAULT_SETTINGS, ...(rows[0] ?? {}) } as Omit<InvoiceSettings, 'org_id'>
 }
 
+export const fmtInvDay = fmtDay
+export { today as localToday }
+
 export function InvoicePill({ inv }: { inv: Invoice }) {
   const cls = inv.status === 'Paid' ? 'pill ok' : inv.status === 'Void' ? 'pill' : isOverdue(inv) ? 'pill bad' : inv.status === 'Sent' ? 'pill warn' : 'pill burg'
   return <span className={cls}>{isOverdue(inv) ? 'Overdue' : inv.status === 'Sent' ? 'Sent, unpaid' : inv.status}</span>
@@ -50,8 +53,6 @@ export function Invoices() {
   const [filter, setFilter] = useState<Filter>('All')
   const [open, setOpen] = useState<Invoice | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  const [picked, setPicked] = useState<string[]>([])
-  const [bosOpen, setBosOpen] = useState(false)
   const { rows: bills } = useLive<BillOfSale>(['bills_of_sale'], () =>
     supabase.from('bills_of_sale').select('*').order('created_at', { ascending: false }))
   const loadIds = new Set(loads.map((l) => l.id))
@@ -81,10 +82,7 @@ export function Invoices() {
     if (error) return setErr(errorMessage(error))
     setOpen(data as Invoice)
   }
-  const factorable = (i: Invoice) => i.status === 'Sent' && !i.bill_of_sale_id
-  const pickedInv = mine.filter((i) => picked.includes(i.id) && factorable(i))
   const billOf = (id: string | null) => bills.find((x) => x.id === id)
-  const toggle = (id: string) => setPicked((xs) => (xs.includes(id) ? xs.filter((x) => x !== id) : [...xs, id]))
 
   return (
     <section className="stack">
@@ -141,21 +139,6 @@ export function Invoices() {
           </button>
         ))}
       </div>
-      {!readOnly && pickedInv.length > 0 && (
-        <div className="card pad row between" style={{ borderColor: 'var(--burg)', borderWidth: 2 }}>
-          <b>
-            {pickedInv.length} invoice{pickedInv.length > 1 ? 's' : ''} selected · {money(sum(pickedInv))}
-          </b>
-          <div className="row">
-            <button className="small ghost" onClick={() => setPicked([])}>
-              Clear
-            </button>
-            <button className="small primary" onClick={() => setBosOpen(true)}>
-              Create bill of sale
-            </button>
-          </div>
-        </div>
-      )}
       {shown.length === 0 ? (
         <Empty>No invoices in this view.</Empty>
       ) : (
@@ -163,7 +146,6 @@ export function Invoices() {
           <table>
             <thead>
               <tr>
-                <th style={{ width: 28 }} title="Pick sent invoices for a bill of sale"></th>
                 <th>Invoice</th>
                 <th>Load</th>
                 <th>Bill to</th>
@@ -176,11 +158,6 @@ export function Invoices() {
             <tbody>
               {shown.map((i) => (
                 <tr key={i.id} className="click" onClick={() => setOpen(i)}>
-                  <td onClick={(e) => e.stopPropagation()}>
-                    {!readOnly && factorable(i) && (
-                      <input type="checkbox" aria-label={`Pick ${i.number}`} checked={picked.includes(i.id)} onChange={() => toggle(i.id)} />
-                    )}
-                  </td>
                   <td className="nowrap">
                     <b>{i.number}</b>
                   </td>
@@ -203,21 +180,6 @@ export function Invoices() {
           </table>
         </div>
       )}
-      <p className="muted small-text">
-        Tick sent, unpaid invoices to put them on one bill of sale for your factoring company.
-      </p>
-      {bills.length > 0 && <BillsOfSale bills={bills} invoices={invoices} loadOf={loadOf} />}
-      {bosOpen && (
-        <NewBillOfSale
-          invoices={pickedInv}
-          loadOf={loadOf}
-          onClose={() => setBosOpen(false)}
-          onDone={() => {
-            setBosOpen(false)
-            setPicked([])
-          }}
-        />
-      )}
       {open && loadOf(open.load_id) && (
         <InvoiceEditor invoice={open} load={loadOf(open.load_id)!} onClose={() => setOpen(null)} onReplace={setOpen} />
       )}
@@ -238,7 +200,7 @@ function useBosPdf() {
   }
 }
 
-function NewBillOfSale({
+export function NewBillOfSale({
   invoices,
   loadOf,
   onClose,
@@ -306,7 +268,7 @@ function NewBillOfSale({
   )
 }
 
-function BillsOfSale({
+export function BillsOfSale({
   bills,
   invoices,
   loadOf,
@@ -396,7 +358,7 @@ export function LoadInvoiceButton({ load }: { load: Load }) {
 }
 
 /* ---------------- Editor ---------------- */
-function InvoiceEditor({
+export function InvoiceEditor({
   invoice,
   load,
   onClose,
