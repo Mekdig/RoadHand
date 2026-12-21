@@ -346,7 +346,7 @@ export interface DriverPay {
   pay_type: PayType
   pay_rate: number
   /** Deductions for every settlement; auto=false means add with one click instead */
-  recurring: { description: string; amount: number; auto?: boolean }[]
+  recurring: { description: string; amount: number; auto?: boolean; share?: number }[]
   /** Owner-operator: paid as the truck (truck net pay) */
   owner_operator: boolean
   /** Per-mile pay also covers deadhead miles (no longer used) */
@@ -375,6 +375,10 @@ export interface SettlementLine {
   rate?: number | null
   pickup_date?: string | null
   delivery_date?: string | null
+  /** Shared expense: the full expense; `amount` is the driver's part */
+  total?: number | null
+  /** Shared expense: the driver's % of `total` (the truck pays the rest) */
+  share?: number | null
   /** Extra pay that is a reimbursement (non-taxable), e.g. lumper paid by the driver */
   nontaxable?: boolean
   /** Date of an extra pay or deduction line */
@@ -400,6 +404,8 @@ export interface Settlement {
   pay_due: string | null
   truck: string | null
   run_id: string | null
+  emailed_at?: string | null
+  emailed_to?: string | null
   lines: SettlementLine[]
   gross: number
   deductions: number

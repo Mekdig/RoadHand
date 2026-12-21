@@ -47,6 +47,9 @@ const normLines = (ls: SettlementLine[]): SettlementLine[] =>
           kind: l.kind,
           description: l.description.trim(),
           ...(l.kind === 'add' && l.nontaxable ? { nontaxable: true } : {}),
+          ...(l.kind === 'deduct' && l.share != null && Number(l.share) !== 100
+            ? { total: round2(Number(l.total ?? l.amount) || 0), share: Number(l.share) }
+            : {}),
           date: l.date || null,
           note: l.note?.trim() || null,
           amount: round2(Number(l.amount) || 0),
@@ -108,6 +111,30 @@ function useSettlementPdf() {
     const name = drivers.find((d) => d.id === s.driver_id)?.name ?? nameOf(s.driver_id)
     saveBlob(await settlementPdf(s, name, settings, org?.name ?? '', ytd), `Settlement ${s.number} ${name}.pdf`)
   }
+}
+
+/** Email a settlement PDF to the driver (the address on their driver profile). Returns an error message or null. */
+async function emailSettlement(blob: Blob, s: Settlement): Promise<string | null> {
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  let bin = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  const { error } = await supabase.functions.invoke('send-settlement', {
+    body: { settlement_id: s.id, pdf_base64: btoa(bin), request_id: `${s.id}-${s.status}-${Date.now()}` },
+  })
+  if (!error) return null
+  const ctx = (error as { context?: Response }).context
+  if (ctx && typeof ctx.json === 'function') {
+    const j = await ctx.json().catch(() => null)
+    if (j?.error) return j.error as string
+  }
+  return error.message
+}
+
+function useEmailSettlement() {
+  const settings = useInvoiceSettings()
+  const { org } = useAuth()
+  return async (s: Settlement, driverName: string, ytd: number) =>
+    emailSettlement(await settlementPdf(s, driverName, settings, org?.name ?? '', ytd), s)
 }
 
 type Filter = 'Open' | 'Paid' | 'Void' | 'All'
@@ -525,8 +552,10 @@ function SettlementEditor({
 }) {
   const showRate = pay?.show_rate ?? true
   const commissionPct = Number(pay?.dispatcher_commission_pct) || 0
-  const { readOnly } = useOffice()
+  const { readOnly, drivers } = useOffice()
   const makePdf = useSettlementPdf()
+  const sendMail = useEmailSettlement()
+  const driverEmail = drivers.find((d) => d.id === s.driver_id)?.email
   const editable = s.status === 'Draft' && !readOnly
   const [lines, setLines] = useState<SettlementLine[]>(s.lines)
   const [notes, setNotes] = useState(s.notes ?? '')
@@ -585,6 +614,11 @@ function SettlementEditor({
         const n = { ...l, ...p }
         // Per-mile drivers: pay follows the miles
         if (p.miles !== undefined && l.kind === 'load' && s.pay_type === 'per_mile') n.amount = perMile(n)
+        // Shared expense: the driver pays their % of the total
+        if ((p.total !== undefined || p.share !== undefined) && l.kind === 'deduct') {
+          const sh = n.share == null ? 100 : Math.min(100, Math.max(0, Number(n.share) || 0))
+          n.amount = round2(((Number(n.total) || 0) * sh) / 100)
+        }
         return n
       }),
     )
@@ -669,14 +703,16 @@ function SettlementEditor({
             <th style={{ width: 150 }}>Date</th>
             <th>Description</th>
             <th>Notes</th>
-            <th style={{ textAlign: 'right' }}>Amount</th>
+            {list === 'stl-ded' && <th style={{ textAlign: 'right' }}>Expense</th>}
+            {list === 'stl-ded' && <th style={{ textAlign: 'right' }}>Driver %</th>}
+            <th style={{ textAlign: 'right' }}>{list === 'stl-ded' ? 'Driver pays' : 'Amount'}</th>
             {editable && <th></th>}
           </tr>
         </thead>
         <tbody>
           {rows.length === 0 && (
             <tr>
-              <td colSpan={5} className="muted">
+              <td colSpan={7} className="muted">
                 {empty}
               </td>
             </tr>
@@ -721,7 +757,21 @@ function SettlementEditor({
                   <span className="small-text">{l.note}</span>
                 )}
               </td>
-              <td style={{ textAlign: 'right' }}>{amountCell(l, i)}</td>
+              {list === 'stl-ded' && (
+                <td style={{ textAlign: 'right' }}>
+                  {editable
+                    ? num(`Expense total for ${l.description || 'line'}`, l.total ?? l.amount, (v) => patch(i, { total: v ?? 0 }), 100)
+                    : money(Number(l.total ?? l.amount))}
+                </td>
+              )}
+              {list === 'stl-ded' && (
+                <td style={{ textAlign: 'right' }}>
+                  {editable
+                    ? num(`Driver's share of ${l.description || 'line'} (%)`, l.share ?? 100, (v) => patch(i, { share: v == null ? 100 : v, total: l.total ?? l.amount }), 60)
+                    : `${Number(l.share ?? 100)}%`}
+                </td>
+              )}
+              <td style={{ textAlign: 'right' }}>{list === 'stl-ded' ? money(Number(l.amount)) : amountCell(l, i)}</td>
               {editable && (
                 <td style={{ textAlign: 'right' }}>
                   <button className="small" aria-label={`Remove ${l.description || 'line'}`} onClick={() => remove(i)}>
@@ -747,6 +797,7 @@ function SettlementEditor({
               {s.issued_at ? ` · issued ${new Date(s.issued_at).toLocaleDateString()}` : ''}
               {s.paid_at ? ` · paid ${new Date(s.paid_at).toLocaleDateString()}` : ''}
               {s.pay_due && s.status !== 'Paid' ? ` · pay by ${fmtDay(s.pay_due)}` : ''}
+              {s.emailed_at ? ` · emailed ${new Date(s.emailed_at).toLocaleDateString()}` : ''}
             </span>
           </div>
           {editable ? (
@@ -900,9 +951,16 @@ function SettlementEditor({
                   className="small"
                   disabled={on}
                   title={on ? 'Already on this settlement' : `Add ${r.description}`}
-                  onClick={() => setLines((xs) => [...xs, { kind: 'deduct', description: r.description, date: end, amount: Number(r.amount) }])}
+                  onClick={() => {
+                    const sh = r.share ?? 100
+                    setLines((xs) => [
+                      ...xs,
+                      { kind: 'deduct', description: r.description, date: end, total: Number(r.amount), share: sh, amount: round2((Number(r.amount) * sh) / 100) },
+                    ])
+                  }}
                 >
                   {on ? '✓' : '+'} {r.description} {money(Number(r.amount))}
+                  {r.share != null && r.share !== 100 ? ` (${r.share}% driver)` : ''}
                 </button>
               )
             })}
@@ -911,7 +969,7 @@ function SettlementEditor({
         {itemTable(dedRows, 'stl-ded', 'No deductions.')}
         {editable && (
           <div>
-            <button className="small" onClick={() => setLines((xs) => [...xs, { kind: 'deduct', description: '', date: end, amount: 0 }])}>
+            <button className="small" onClick={() => setLines((xs) => [...xs, { kind: 'deduct', description: '', date: end, total: 0, share: 100, amount: 0 }])}>
               + Expense or deduction
             </button>
           </div>
@@ -978,6 +1036,26 @@ function SettlementEditor({
                 Download PDF
               </button>
             </>
+          )}
+          {!readOnly && (s.status === 'Issued' || s.status === 'Paid') && (
+            <button
+              className="ghost"
+              disabled={busy || dirty}
+              title={driverEmail ? `Send the PDF to ${driverEmail}` : 'Add the driver’s email on the Drivers page first'}
+              onClick={async () => {
+                if (!driverEmail) return setErr(`Add an email for ${driverName} on the Drivers page first.`)
+                if (!confirm(`Email settlement ${s.number} to ${driverName} (${driverEmail})?`)) return
+                setBusy(true)
+                setErr(null)
+                setMsg(null)
+                const e = await sendMail(s, driverName, ytd)
+                setBusy(false)
+                if (e) setErr(e)
+                else setMsg(`Emailed to ${driverEmail}.`)
+              }}
+            >
+              {s.emailed_at ? 'Email again' : 'Email driver'}
+            </button>
           )}
           {!readOnly && s.status === 'Draft' && (
             <button className="ghost danger" onClick={() => void del()}>
@@ -1095,7 +1173,7 @@ export interface PayDraft {
   terms: string
   show_rate: boolean
   owner_operator: boolean
-  rec: { description: string; amount: string; auto: boolean }[]
+  rec: { description: string; amount: string; auto: boolean; share: string }[]
 }
 
 export function payDraftFrom(p?: DriverPay): PayDraft {
@@ -1107,7 +1185,7 @@ export function payDraftFrom(p?: DriverPay): PayDraft {
     terms: p && p.pay_terms_days ? String(p.pay_terms_days) : '',
     show_rate: p?.show_rate ?? true,
     owner_operator: p?.owner_operator ?? false,
-    rec: (p?.recurring ?? []).map((r) => ({ description: r.description, amount: String(r.amount), auto: r.auto !== false })),
+    rec: (p?.recurring ?? []).map((r) => ({ description: r.description, amount: String(r.amount), auto: r.auto !== false, share: String(r.share ?? 100) })),
   }
 }
 
@@ -1128,7 +1206,9 @@ export function payRow(d: PayDraft): { error: string } | { row: Omit<DriverPay, 
     if (!x.description.trim() && !x.amount.trim()) continue
     const a = Number(x.amount)
     if (!x.description.trim() || !Number.isFinite(a) || a < 0) return { error: 'Each deduction needs a name and an amount.' }
-    recurring.push({ description: x.description.trim(), amount: round2(a), auto: x.auto })
+    const sh = x.share.trim() === '' ? 100 : Number(x.share)
+    if (!Number.isFinite(sh) || sh < 0 || sh > 100) return { error: 'The driver’s share must be between 0 and 100%.' }
+    recurring.push({ description: x.description.trim(), amount: round2(a), auto: x.auto, ...(sh !== 100 ? { share: sh } : {}) })
   }
   return {
     row: {
@@ -1210,7 +1290,7 @@ export function PayFields({ value: d, onChange }: { value: PayDraft; onChange: (
         <b>Recurring deductions</b>
         <p className="muted small-text">
           E.g. insurance, ELD, prepass, trailer rental. Ticked “Auto” ones are added to every settlement; the others are one click away on the
-          settlement page. You can still change the amount on each settlement.
+          settlement page. “% driver” splits a shared expense: 50 means the driver pays half and the truck the rest.
         </p>
       </div>
       <datalist id="pay-ded">
@@ -1236,6 +1316,16 @@ export function PayFields({ value: d, onChange }: { value: PayDraft; onChange: (
             value={x.amount}
             onChange={(e) => set({ rec: d.rec.map((y, j) => (j === i ? { ...y, amount: e.target.value } : y)) })}
           />
+          <label className="row nowrap" style={{ gap: 4, flexDirection: 'row' }} title="The driver's share; the truck pays the rest">
+            <input
+              aria-label={`Driver's share of ${x.description || 'deduction'} (%)`}
+              inputMode="decimal"
+              style={{ width: 56 }}
+              value={x.share}
+              onChange={(e) => set({ rec: d.rec.map((y, j) => (j === i ? { ...y, share: e.target.value } : y)) })}
+            />
+            <span className="small-text">% driver</span>
+          </label>
           <label className="row nowrap" style={{ gap: 4, flexDirection: 'row' }} title="Add automatically to every settlement">
             <input
               type="checkbox"
@@ -1253,7 +1343,7 @@ export function PayFields({ value: d, onChange }: { value: PayDraft; onChange: (
       ))}
       {d.rec.length < 20 && (
         <div>
-          <button type="button" className="small" onClick={() => set({ rec: [...d.rec, { description: '', amount: '', auto: true }] })}>
+          <button type="button" className="small" onClick={() => set({ rec: [...d.rec, { description: '', amount: '', auto: true, share: '100' }] })}>
             + Recurring deduction
           </button>
         </div>
@@ -1312,17 +1402,25 @@ function sheetRow(s: Settlement, rateOf: (l: SettlementLine) => number | null, o
   const fee = Number(s.dispatch_fee_pct) || 0
   const dispatch = round2((grossBefore * fee) / 100)
   const nontax = round2(s.lines.filter((l) => l.kind === 'add' && l.nontaxable).reduce((a, l) => a + Number(l.amount), 0))
-  const net = Number(s.net)
+  // The truck's part of shared expenses
+  const truckExp = round2(
+    s.lines.filter((l) => l.kind === 'deduct' && l.total != null).reduce((a, l) => a + (Number(l.total) - Number(l.amount)), 0),
+  )
+  // Owner-operators are paid as the truck. For company drivers, the truck keeps what's left after the driver's pay.
+  const driverNet = ownerOp ? 0 : Number(s.net)
+  const truckNet = ownerOp ? Number(s.net) : round2(grossBefore - dispatch - Number(s.gross) - truckExp)
   return {
     loads: loads.length,
     miles: loads.reduce((a, l) => a + (Number(l.miles) || 0), 0),
     grossBefore,
     dispatch,
-    expenses: Number(s.deductions),
+    // Full operation expenses: the driver's part plus the truck's part of shared ones
+    expenses: round2(Number(s.deductions) + (ownerOp ? 0 : truckExp)),
     nontax,
-    driverNet: ownerOp ? 0 : net,
-    truckNet: ownerOp ? net : 0,
-    net,
+    truckExp,
+    driverNet,
+    truckNet,
+    net: round2(driverNet + truckNet),
   }
 }
 type SheetRow = ReturnType<typeof sheetRow>
@@ -1599,6 +1697,25 @@ function RunView({
     if (error) setErr(errorMessage(error))
     else setMsg(done)
   }
+  const sendMail = useEmailSettlement()
+  async function emailAll() {
+    const ready = xs.filter((s) => s.status === 'Issued' || s.status === 'Paid')
+    const withEmail = ready.filter((s) => drv(s.driver_id)?.email)
+    const noEmail = ready.length - withEmail.length
+    if (withEmail.length === 0) return setErr(ready.length ? 'None of these drivers has an email on the Drivers page.' : 'Post the pay period first.')
+    if (!confirm(`Email ${withEmail.length} settlement${withEmail.length === 1 ? '' : 's'} to the drivers?${noEmail ? ` ${noEmail} driver${noEmail === 1 ? ' has' : 's have'} no email and will be skipped.` : ''}`)) return
+    setBusy(true)
+    setErr(null)
+    setMsg(null)
+    const failed: string[] = []
+    for (const s of withEmail) {
+      const e = await sendMail(s, name(s.driver_id), ytdNet(all, s))
+      if (e) failed.push(`${name(s.driver_id)}: ${e}`)
+    }
+    setBusy(false)
+    if (failed.length) setErr(`Not sent: ${failed.join('; ')}`)
+    setMsg(`Emailed ${withEmail.length - failed.length} of ${withEmail.length}.${noEmail ? ` ${noEmail} skipped (no email).` : ''}`)
+  }
   async function markAllPaid() {
     const issued = xs.filter((s) => s.status === 'Issued')
     if (!confirm(`Mark ${issued.length} issued settlement${issued.length === 1 ? '' : 's'} paid?`)) return
@@ -1725,6 +1842,7 @@ function RunView({
                     {name(s.driver_id)}
                     <div className="small-text">
                       <StlPill s={s} />
+                      {s.emailed_at && <span className="muted" title={`Emailed to ${s.emailed_to}`}> ✉ emailed</span>}
                     </div>
                   </td>
                   <td>{payOf(s.driver_id)?.owner_operator ? '✓' : ''}</td>
@@ -1877,6 +1995,11 @@ function RunView({
         <button className="ghost" onClick={() => void previewAll()} disabled={rows.length === 0}>
           Preview all (PDF)
         </button>
+        {!readOnly && posted && (
+          <button className="ghost" disabled={busy} onClick={() => void emailAll()}>
+            {busy ? 'Working…' : 'Email all to drivers'}
+          </button>
+        )}
         {!readOnly && xs.some((s) => s.status === 'Issued') && (
           <button className="ghost" disabled={busy} onClick={() => void markAllPaid()}>
             Mark all paid

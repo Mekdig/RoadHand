@@ -997,7 +997,14 @@ function drawSettlement(doc: Doc, autoTable: AutoTable, st: Settlement, driverNa
       ...base,
       startY: y,
       head: [[title, 'DATE', 'NOTES', { content: 'AMOUNT', styles: R }]],
-      body: xs.map((l) => [l.description + (l.nontaxable ? ' (reimbursement)' : ''), short(l.date), l.note ?? '', (neg ? '-' : '') + money(Number(l.amount))]),
+      body: xs.map((l) => [
+        l.description +
+          (l.nontaxable ? ' (reimbursement)' : '') +
+          (l.share != null && Number(l.share) !== 100 ? ` (${Number(l.share)}% of ${money(Number(l.total ?? 0))})` : ''),
+        short(l.date),
+        l.note ?? '',
+        (neg ? '-' : '') + money(Number(l.amount)),
+      ]),
       foot: [[{ content: label, colSpan: 3, styles: R }, { content: (neg ? '-' : '') + money(sumOf(xs)), styles: R }]],
       columnStyles: { 1: { cellWidth: 64 }, 3: { halign: 'right', cellWidth: 80 } },
     })
