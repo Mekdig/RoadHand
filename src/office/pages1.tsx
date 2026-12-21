@@ -16,7 +16,7 @@ import {
 } from '../lib/types'
 import { Empty, Modal, PageHead, RangeBar } from '../ui/ui'
 import { useOffice } from './OfficeContext'
-import { PayFields, payDraftFrom, payRow, type PayDraft } from './Settlements'
+import { PayFields, payDraftFrom, payLabel, payRow, type PayDraft } from './Settlements'
 import type { DriverPay } from '../lib/types'
 import { ExpiryPill, useComplianceAlerts } from './Compliance'
 import { WARN_DAYS, expiryState } from '../lib/compliance'
@@ -425,8 +425,13 @@ interface Invite {
 }
 
 export function Drivers() {
-  const { drivers, scopeFor, readOnly, canEdit, canEditDriver, nameOf, people, isOwner, setActAs, me } = useOffice()
+  const { drivers, scopeFor, readOnly, canEdit, canEditDriver, nameOf, people, isOwner, setActAs, me, has } = useOffice()
   const scope = scopeFor('safety')
+  // Pay (incl. dispatch %) is only for the owner and Accounting
+  const canPay = has('accounting')
+  const { rows: payRows } = useLive<DriverPay>(['driver_pay'], () =>
+    canPay ? supabase.from('driver_pay').select('*') : Promise.resolve({ data: [], error: null }),
+  [canPay])
   const shown = drivers.filter((d) => !scope || d.dispatcher_id === scope)
   const [edit, setEdit] = useState<Driver | 'new' | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -490,6 +495,7 @@ export function Drivers() {
                 <th>Phone</th>
                 <th>Truck / trailer</th>
                 <th>CDL / medical</th>
+                {canPay && <th>Pay</th>}
                 {isOwner && <th>Dispatcher</th>}
                 <th>App</th>
                 <th>Status</th>
@@ -527,6 +533,21 @@ export function Drivers() {
                         )}
                       </div>
                     </td>
+                    {canPay && (
+                      <td className="small-text">
+                        {(() => {
+                          const p = payRows.find((x) => x.driver_id === d.id)
+                          return p && Number(p.pay_rate) ? (
+                            <>
+                              {payLabel(p)}
+                              {p.owner_operator && <div className="muted">Owner-operator</div>}
+                            </>
+                          ) : (
+                            <span className="pill warn">Not set</span>
+                          )
+                        })()}
+                      </td>
+                    )}
                     {isOwner && <td>{nameOf(d.dispatcher_id)}</td>}
                     <td className="nowrap">
                       {d.profile_id ? (

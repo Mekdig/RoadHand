@@ -73,7 +73,7 @@ function lastWeek() {
   return { start: addDays(thisMonday, -7), end: addDays(thisMonday, -1) }
 }
 
-function payLabel(p: { pay_type: PayType; pay_rate: number; dispatch_fee_pct?: number } | undefined) {
+export function payLabel(p: { pay_type: PayType; pay_rate: number; dispatch_fee_pct?: number } | undefined) {
   if (!p || !Number(p.pay_rate)) return 'Not set'
   const r = Number(p.pay_rate)
   const fee = Number(p.dispatch_fee_pct) || 0
@@ -361,7 +361,7 @@ function settlementCsv(s: Settlement, driverName: string, ytd: number) {
     ...(s.pay_due ? [['Pay by', s.pay_due]] : []),
     ...(Number(s.dispatch_fee_pct) ? [['Dispatch fee', `${Number(s.dispatch_fee_pct)}%`]] : []),
     [],
-    ['Type', 'Load / item', 'Pickup date', 'Delivery date', 'Date', 'Rate', 'After dispatch fee', 'Loaded miles', 'Notes', 'Amount'],
+    ['Type', 'Load / item', 'Pickup date', 'Delivery date', 'Date', Number(s.dispatch_fee_pct) ? `Rate after ${Number(s.dispatch_fee_pct)}% dispatch` : 'Rate', 'Loaded miles', 'Notes', 'Amount'],
     ...s.lines.map((l) => [
       l.kind === 'load' ? 'Load' : l.kind === 'add' ? (l.nontaxable ? 'Reimbursement' : 'Additional pay') : 'Deduction',
       l.description.replace(/\s*→\s*/g, ' to '),
@@ -369,16 +369,15 @@ function settlementCsv(s: Settlement, driverName: string, ytd: number) {
       l.delivery_date ?? '',
       l.date ?? '',
       l.rate ?? '',
-      l.rate != null && Number(s.dispatch_fee_pct) ? round2(Number(l.rate) * (1 - Number(s.dispatch_fee_pct) / 100)) : '',
       l.miles ?? '',
       l.note ?? '',
       l.kind === 'deduct' ? -Number(l.amount) : Number(l.amount),
     ]),
     [],
-    ['Gross pay', '', '', '', '', '', '', '', '', Number(s.gross)],
-    ['Deductions', '', '', '', '', '', '', '', '', -Number(s.deductions)],
-    ['Net pay', '', '', '', '', '', '', '', '', Number(s.net)],
-    [`Year to date net pay (through ${s.period_end})`, '', '', '', '', '', '', '', '', ytd],
+    ['Gross pay', '', '', '', '', '', '', '', Number(s.gross)],
+    ['Deductions', '', '', '', '', '', '', '', -Number(s.deductions)],
+    ['Net pay', '', '', '', '', '', '', '', Number(s.net)],
+    [`Year to date net pay (through ${s.period_end})`, '', '', '', '', '', '', '', ytd],
   ]
   if (s.notes) rows.push([], ['Notes', s.notes])
   const csv = '\ufeff' + rows.map((r) => r.map(q).join(',')).join('\r\n')
@@ -578,10 +577,12 @@ function SettlementEditor({
     () => supabase.from('load_rates').select('load_id,rate').in('load_id', loadIds.length ? loadIds : ['00000000-0000-0000-0000-000000000000']),
     [loadIds.join(',')],
   )
+  /** The broker's full rate (office only, from the load) */
   const rateOf = (l: SettlementLine) => {
-    if (l.rate != null) return Number(l.rate)
     const r = rates.find((x) => x.load_id === l.load_id)
-    return r ? Number(r.rate) : null
+    if (r) return Number(r.rate)
+    const fee0 = Number(s.dispatch_fee_pct) || 0
+    return l.rate != null && fee0 < 100 ? round2(Number(l.rate) / (1 - fee0 / 100)) : null
   }
   const onLines = new Set(lines.filter((l) => l.kind === 'load').map((l) => l.load_id))
   const takenElsewhere = new Set(taken.filter((t) => t.settlement_id !== s.id).map((t) => t.load_id))
@@ -643,7 +644,7 @@ function SettlementEditor({
       pickup_date: l.pickup_date,
       delivery_date: l.delivery_date,
       miles: l.loaded_miles ?? null,
-      ...(showRate && rate != null ? { rate: Number(rate) } : {}),
+      ...(showRate && rate != null ? { rate: afterFee(Number(rate)) } : {}),
       amount,
     }
     setLines((xs) => {
@@ -830,8 +831,7 @@ function SettlementEditor({
                 <th>Load</th>
                 <th>Pickup</th>
                 <th>Delivery</th>
-                <th style={{ textAlign: 'right' }}>Rate</th>
-                {fee > 0 && <th style={{ textAlign: 'right' }}>After {fee}% fee</th>}
+                <th style={{ textAlign: 'right' }}>{fee > 0 ? `Rate after ${fee}% dispatch` : 'Rate'}</th>
                 <th style={{ textAlign: 'right' }}>Loaded miles</th>
                 <th style={{ textAlign: 'right' }}>Pay{s.pay_type === 'percent' && Number(s.pay_rate) ? ` (${Number(s.pay_rate)}%)` : ''}</th>
                 {editable && <th></th>}
@@ -862,10 +862,10 @@ function SettlementEditor({
                       <div>{route[1]}</div>
                     </td>
                     <td style={{ textAlign: 'right' }}>
-                      {rate != null ? money(rate) : '—'}
+                      {rate != null ? money(afterFee(rate)) : '—'}
+                      {rate != null && fee > 0 && <div className="muted small-text">load rate {money(rate)} · office only</div>}
                       {rate != null && l.rate == null && <div className="muted small-text">not on driver copy</div>}
                     </td>
-                    {fee > 0 && <td style={{ textAlign: 'right' }}>{rate != null ? money(afterFee(rate)) : '—'}</td>}
                     <td style={{ textAlign: 'right' }}>{editable ? num(`Miles for ${no}`, l.miles, (n) => patch(i, { miles: n })) : (l.miles ?? '')}</td>
                     <td style={{ textAlign: 'right' }}>{amountCell(l, i)}</td>
                     {editable && (
@@ -887,12 +887,7 @@ function SettlementEditor({
                       {loadRows.length} {loadRows.length === 1 ? 'load' : 'loads'}
                     </b>
                   </td>
-                  <td style={{ textAlign: 'right' }}>{loadGross ? <b>{money(loadGross)}</b> : ''}</td>
-                  {fee > 0 && (
-                    <td style={{ textAlign: 'right' }}>
-                      <b>{loadGross ? money(afterFee(loadGross)) : ''}</b>
-                    </td>
-                  )}
+                  <td style={{ textAlign: 'right' }}>{loadGross ? <b>{money(afterFee(loadGross))}</b> : ''}</td>
                   <td style={{ textAlign: 'right' }}>
                     <b>{miles || ''}</b>
                   </td>
@@ -1195,7 +1190,8 @@ export function payDraftFrom(p?: DriverPay): PayDraft {
   return {
     pay_type: p?.pay_type ?? 'percent',
     rate: p ? String(Number(p.pay_rate)) : '',
-    fee: p && Number(p.dispatch_fee_pct) ? String(Number(p.dispatch_fee_pct)) : '',
+    // New drivers start at the usual 12% dispatch fee; the carrier can change it (e.g. 10%)
+    fee: p ? (Number(p.dispatch_fee_pct) ? String(Number(p.dispatch_fee_pct)) : '') : '12',
     commission: p && Number(p.dispatcher_commission_pct) ? String(Number(p.dispatcher_commission_pct)) : '',
     terms: p && p.pay_terms_days ? String(p.pay_terms_days) : '',
     show_rate: p?.show_rate ?? true,
@@ -1285,9 +1281,10 @@ export function PayFields({ value: d, onChange }: { value: PayDraft; onChange: (
       </div>
       <p className="muted small-text">
         {d.pay_type === 'percent'
-          ? `Example: on a $2,400 load the driver gets ${money(round2(2400 * (1 - fee / 100) * (r / 100)))}` +
-            (fee ? ` (${fee}% dispatch fee off first, then ${r || 0}%).` : '.') +
-            ' Owner-operators: 100% with a dispatch fee. Company drivers: e.g. 30% with no fee.'
+          ? `Example: a $2,400 load shows on the settlement as ${money(round2(2400 * (1 - fee / 100)))}` +
+            (fee ? ` (after the ${fee}% dispatch fee)` : '') +
+            `, and the driver gets ${money(round2(2400 * (1 - fee / 100) * (r / 100)))}.` +
+            ' Owner-operators: 100% with the dispatch fee (usually 12%). Company drivers: e.g. 50% with no fee.'
           : d.pay_type === 'per_mile'
             ? 'Pay = loaded miles on the load × this rate.'
             : 'The same amount for every load.'}{' '}
@@ -1692,7 +1689,14 @@ function RunView({
     () => supabase.from('load_rates').select('load_id,rate').in('load_id', loadIds.length ? loadIds : ['00000000-0000-0000-0000-000000000000']),
     [loadIds.join(',')],
   )
-  const rateOf = (l: SettlementLine) => (l.rate != null ? Number(l.rate) : (Number(rates.find((x) => x.load_id === l.load_id)?.rate) || null))
+  // Broker's full rate (office only); settlements store the rate after the dispatch fee
+  const feeOfLine = (l: SettlementLine) => Number(xs.find((s) => s.lines.includes(l))?.dispatch_fee_pct) || 0
+  const rateOf = (l: SettlementLine) => {
+    const r = rates.find((x) => x.load_id === l.load_id)
+    if (r) return Number(r.rate)
+    const f = feeOfLine(l)
+    return l.rate != null && f < 100 ? round2(Number(l.rate) / (1 - f / 100)) : null
+  }
   const drv = (id: string) => drivers.find((d) => d.id === id)
   const payOf = (id: string) => pay.find((p) => p.driver_id === id)
   const rows = xs

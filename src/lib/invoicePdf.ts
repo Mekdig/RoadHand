@@ -944,12 +944,16 @@ function drawSettlement(doc: Doc, autoTable: AutoTable, st: Settlement, driverNa
   const reimbs = st.lines.filter((l) => l.kind === 'add' && l.nontaxable)
   const deds = st.lines.filter((l) => l.kind === 'deduct')
   const sumOf = (xs: typeof st.lines) => xs.reduce((a, l) => a + Number(l.amount), 0)
-  const showRate = loads.some((l) => l.rate != null)
+  // Rates on settlements are already after the driver's dispatch fee
+  const hasRate = loads.some((l) => l.rate != null)
+  // Owner-operators at 100%: rate after dispatch = pay, so show one column
+  const sameAsPay = hasRate && loads.every((l) => l.rate != null && Math.abs(Number(l.rate) - Number(l.amount)) < 0.005)
+  const showRate = hasRate && !sameAsPay
   const showMiles = loads.some((l) => l.miles)
   const mi = loads.reduce((a, l) => a + (Number(l.miles) || 0), 0)
   const fee = Number(st.dispatch_fee_pct) || 0
-  const showFee = showRate && fee > 0
-  const after = (r: number) => Math.round(r * (1 - fee / 100) * 100) / 100
+  const showFee = false
+  const after = (r: number) => r
   const pct = st.pay_type === 'percent' && Number(st.pay_rate) ? ` (${Number(st.pay_rate)}%)` : ''
 
   if (loads.length) {
@@ -973,10 +977,10 @@ function drawSettlement(doc: Doc, autoTable: AutoTable, st: Settlement, driverNa
       startY: y,
       head: [[
         'LOAD #', 'PICKUP', 'DELIVERY',
-        ...(showRate ? [{ content: 'RATE', styles: R }] : []),
+        ...(showRate ? [{ content: fee ? `RATE (AFTER ${fee}% DISPATCH)` : 'RATE', styles: R }] : []),
         ...(showFee ? [{ content: `AFTER ${fee}% FEE`, styles: R }] : []),
         ...(showMiles ? [{ content: 'LOADED MI', styles: R }] : []),
-        { content: `PAY${pct}`, styles: R },
+        { content: sameAsPay ? (fee ? `RATE (AFTER ${fee}% DISPATCH)` : 'RATE') : `PAY${pct}`, styles: R },
       ]],
       body,
       foot: [[
