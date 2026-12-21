@@ -17,6 +17,8 @@ export interface RateConGuess {
   commodity?: string
   weight?: string
   dock?: string
+  /** Total carrier pay, e.g. "3100.00". Saved separately from the load (office only). */
+  rate?: string
 }
 
 export const GUESS_LABELS: Record<keyof RateConGuess, string> = {
@@ -32,6 +34,7 @@ export const GUESS_LABELS: Record<keyof RateConGuess, string> = {
   commodity: 'Commodity',
   weight: 'Weight',
   dock: 'Dock instructions',
+  rate: 'Rate',
 }
 
 /* ---------------- PDF text ---------------- */
@@ -261,5 +264,40 @@ export function parseRateCon(rawLines: string[]): RateConGuess {
   }
 
   for (const k of Object.keys(g) as (keyof RateConGuess)[]) if (!g[k]) delete g[k]
+  const rate = findRate(lines)
+  if (rate) g.rate = rate
   return g
+}
+
+/** Money like "$ 3,100.00", "$2,450", "3100.00" -> "3100.00" */
+function toAmount(raw: string): string | null {
+  const n = Number(raw.replace(/[$,\s]/g, ''))
+  return Number.isFinite(n) && n >= 50 && n <= 1_000_000 ? n.toFixed(2) : null
+}
+
+/**
+ * The total the broker pays the carrier. Prefers an explicit total line
+ * ("Total Rate", "Total Carrier Pay", "Total ... $3,100.00"), then a plain rate line.
+ */
+export function findRate(lines: string[]): string | undefined {
+  const MONEY = /\$\s*([\d,]+(?:\.\d{2})?)|\b(\d{1,3}(?:,\d{3})+\.\d{2}|\d{3,7}\.\d{2})\b/
+  const last = (l: string) => {
+    const all = [...l.matchAll(new RegExp(MONEY.source, 'g'))]
+    const m = all[all.length - 1]
+    return m ? toAmount(m[1] ?? m[2]) : null
+  }
+  const tiers: RegExp[] = [
+    /\btotal\s+(?:carrier\s+)?(?:rate|pay|payment|amount|charges?|due|cost|freight)\b/i,
+    /\b(?:carrier\s+(?:pay|rate|total)|agreed\s+(?:rate|amount)|amount\s+(?:due|payable))\b/i,
+    /^\s*total\b(?!\s*(?:weight|miles|mileage|pieces|pallets|pcs|lbs|stops))/i,
+    /\b(?:flat\s+rate|line\s*haul|all[\s-]*in\s+rate|rate)\b/i,
+  ]
+  for (const re of tiers) {
+    for (const l of lines) {
+      if (!re.test(l) || /\b(?:per\s+hour|\/\s*hr|hourly|detention|layover|tonu|lumper|fine|penalty)\b/i.test(l)) continue
+      const v = last(l)
+      if (v) return v
+    }
+  }
+  return undefined
 }

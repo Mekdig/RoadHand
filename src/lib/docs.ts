@@ -12,7 +12,9 @@ export async function uploadLoadDoc(
   file: Blob,
   filename: string,
 ): Promise<LoadDoc> {
-  const path = `${orgId}/${loadId}/${Date.now()}-${safeFileName(filename)}`
+  // Invoices sit in their own folder so drivers can't open them
+  const folder = docType === 'Invoice' ? 'invoices/' : ''
+  const path = `${orgId}/${loadId}/${folder}${Date.now()}-${safeFileName(filename)}`
   const up = await supabase.storage.from(BUCKET).upload(path, file, {
     contentType: file.type || 'application/octet-stream',
     upsert: false,
