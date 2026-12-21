@@ -1205,12 +1205,21 @@ function DriverPaySetup({ drivers, pay }: { drivers: Driver[]; pay: DriverPay[] 
                     <b>{d.name}</b>
                     {d.status !== 'Active' && <span className="muted small-text"> · inactive</span>}
                   </td>
-                  <td>{p && Number(p.pay_rate) ? payLabel(p) : <span className="pill warn">Not set</span>}</td>
+                  <td>
+                    {p && Number(p.pay_rate) ? payLabel(p) : <span className="pill warn">Not set</span>}
+                    {p?.owner_operator && <div className="muted small-text">Owner-operator</div>}
+                    {p && !p.owner_operator && p.truck_owner_name && <div className="muted small-text">Truck owner: {p.truck_owner_name}</div>}
+                  </td>
                   <td>{p && Number(p.dispatcher_commission_pct) ? `${Number(p.dispatcher_commission_pct)}%` : '—'}</td>
                   <td>{p?.pay_terms_days ? `${p.pay_terms_days} days` : '—'}</td>
                   <td className="small-text">
                     {p?.recurring.length ? (
-                      p.recurring.map((r) => `${r.description} ${money(Number(r.amount))}${r.auto === false ? ' (click to add)' : ''}`).join(', ')
+                      p.recurring
+                        .map(
+                          (r) =>
+                            `${r.description} ${money(Number(r.amount))}${r.share != null && r.share !== 100 ? ` (${r.share}% driver)` : ''}${r.auto === false ? ' (click to add)' : ''}`,
+                        )
+                        .join(', ')
                     ) : (
                       <span className="muted">None</span>
                     )}
