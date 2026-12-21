@@ -325,6 +325,10 @@ export interface DriverPay {
   pay_type: PayType
   pay_rate: number
   recurring: { description: string; amount: number }[]
+  /** Per-mile pay also covers deadhead miles */
+  pay_deadhead: boolean
+  /** Show each load's rate on the driver's statement */
+  show_rate: boolean
   updated_by: string | null
   updated_at: string
 }
@@ -333,7 +337,17 @@ export interface SettlementLine {
   kind: 'load' | 'add' | 'deduct'
   load_id?: string
   description: string
+  /** Loaded miles */
   miles?: number | null
+  /** Deadhead (empty) miles */
+  dh_miles?: number | null
+  /** Load rate (gross before fees); only when shown to the driver */
+  rate?: number | null
+  pickup_date?: string | null
+  delivery_date?: string | null
+  /** Date of an extra pay or deduction line */
+  date?: string | null
+  note?: string | null
   amount: number
 }
 
@@ -349,6 +363,8 @@ export interface Settlement {
   status: SettlementStatus
   pay_type: PayType
   pay_rate: number
+  pay_deadhead: boolean
+  truck: string | null
   lines: SettlementLine[]
   gross: number
   deductions: number

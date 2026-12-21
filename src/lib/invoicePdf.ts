@@ -806,27 +806,49 @@ export async function billOfSalePdf(
 }
 
 /** Driver pay statement. Same header style as the bill of sale. */
-export async function settlementPdf(st: Settlement, driverName: string, s: Settings, carrierName: string) {
+export async function settlementPdf(st: Settlement, driverName: string, s: Settings, carrierName: string, ytd?: number) {
   const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
   const doc = new jsPDF({ unit: 'pt', format: 'letter' })
   const W = doc.internal.pageSize.getWidth()
   const H = doc.internal.pageSize.getHeight()
-  const M = 52
+  const M = 44
   const INK: [number, number, number] = [34, 34, 38]
   const MUTED: [number, number, number] = [128, 120, 124]
   const ROSE: [number, number, number] = [250, 244, 245]
   const company = s.company_name || carrierName
-  const companyLines = [...(s.address ?? '').split('\n'), s.phone, s.email].filter(Boolean) as string[]
-  // Built-in PDF fonts have no arrow glyph
-  const clean = (t: string) => t.replace(/\s*→\s*/g, ' to ')
+  const companyLines = [...(s.address ?? '').split('\n'), s.phone, s.email, s.mc_dot].filter(Boolean) as string[]
+  const short = (iso?: string | null) => {
+    if (!iso) return ''
+    const [y, m, d] = iso.slice(0, 10).split('-')
+    return `${m}/${d}/${y}`
+  }
   const stripe = () => {
     doc.setFillColor(...BURG)
     doc.rect(0, 0, 7, H, 'F')
   }
+  const lastY = () => (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY
+  const rule = (d: { section: string; column: { index: number }; cell: { y: number; height: number } }) => {
+    if (d.section === 'head' && d.column.index === 0) {
+      doc.setDrawColor(...BURG)
+      doc.setLineWidth(1)
+      doc.line(M, d.cell.y + d.cell.height, W - M, d.cell.y + d.cell.height)
+    }
+  }
+  const base = {
+    theme: 'plain' as const,
+    styles: { fontSize: 8.5, cellPadding: { top: 5, bottom: 5, left: 3, right: 3 }, textColor: INK, valign: 'middle' as const },
+    headStyles: { textColor: BURG, fontStyle: 'bold' as const, fontSize: 7 },
+    footStyles: { textColor: INK, fontStyle: 'bold' as const, fontSize: 9 },
+    margin: { left: M, right: M, top: 40, bottom: 56 },
+    willDrawPage: () => stripe(),
+    didDrawCell: rule,
+  }
+  const R = { halign: 'right' as const }
+
   stripe()
-  let y = 46
-  const lh = logoBox(doc, s, M, y, 120, 46)
-  let cy = lh ? y + lh + 16 : y + 10
+  let y = 40
+  const lh = logoBox(doc, s, M, y, 110, 42)
+  let cy = lh ? y + lh + 14 : y + 10
   doc.setTextColor(...INK)
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(14)
@@ -834,107 +856,145 @@ export async function settlementPdf(st: Settlement, driverName: string, s: Setti
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(8.5)
   doc.setTextColor(...MUTED)
-  cy += 14
+  cy += 13
   for (const l of companyLines) {
     doc.text(l, M, cy)
     cy += 11
   }
   doc.setTextColor(...INK)
-  doc.setFontSize(26)
-  doc.text('Settlement', W - M, 74, { align: 'right' })
+  doc.setFontSize(24)
+  doc.text('Settlement', W - M, 66, { align: 'right' })
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(11)
   doc.setTextColor(...BURG)
-  doc.text(`No. ${st.number}`, W - M, 94, { align: 'right' })
+  doc.text(`No. ${st.number}`, W - M, 86, { align: 'right' })
   if (st.status === 'Paid' || st.status === 'Void') {
     doc.setFontSize(9)
-    doc.text(st.status === 'Paid' ? `PAID ${day(st.paid_at)}` : 'VOID', W - M, 110, { align: 'right' })
+    doc.text(st.status === 'Paid' ? `PAID ${day(st.paid_at)}` : 'VOID', W - M, 101, { align: 'right' })
   }
 
-  y = Math.max(cy, 118) + 16
+  y = Math.max(cy, 110) + 12
   doc.setFillColor(...ROSE)
-  doc.roundedRect(M, y, W - 2 * M, 62, 10, 10, 'F')
-  const cols: [string, string][] = [
-    ['DRIVER', driverName],
-    ['PAY PERIOD', `${day(st.period_start)} - ${day(st.period_end)}`],
-    ['NET PAY', money(Number(st.net))],
+  doc.roundedRect(M, y, W - 2 * M, 58, 10, 10, 'F')
+  const cols: [string, string, number][] = [
+    ['DRIVER', driverName, 0.27],
+    ['TRUCK', st.truck || '—', 0.13],
+    ['PAY PERIOD', `${day(st.period_start)} - ${day(st.period_end)}`, 0.38],
+    ['NET PAY', money(Number(st.net)), 0.22],
   ]
-  const widths = [0.32, 0.42, 0.26].map((f) => f * (W - 2 * M - 32))
-  let x = M + 16
-  cols.forEach(([k, v], i) => {
+  let x = M + 14
+  cols.forEach(([k, v, f], i) => {
+    const w = f * (W - 2 * M - 28)
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(7.5)
     doc.setTextColor(...MUTED)
-    doc.text(k, x, y + 22)
+    doc.text(k, x, y + 21)
     doc.setFont('helvetica', 'bold')
-    doc.setFontSize(i === 2 ? 15 : 11)
-    if (i === 2) doc.setTextColor(...BURG)
+    doc.setFontSize(i === 3 ? 14 : 10.5)
+    if (i === 3) doc.setTextColor(...BURG)
     else doc.setTextColor(...INK)
-    doc.text(doc.splitTextToSize(v, widths[i] - 8)[0], x, y + 42)
-    x += widths[i]
+    doc.text(doc.splitTextToSize(v, w - 6)[0], x, y + 40)
+    x += w
   })
+  y += 76
 
-  const table = (startY: number, title: string, rows: string[][], totalLabel: string, total: number, miles: boolean) => {
-    autoTable(doc, {
-      startY,
-      head: [[title, ...(miles ? [{ content: 'MILES', styles: { halign: 'right' as const } }] : []), { content: 'AMOUNT', styles: { halign: 'right' as const } }]],
-      body: rows,
-      foot: [[
-        { content: totalLabel, colSpan: miles ? 2 : 1, styles: { halign: 'right' as const } },
-        { content: money(total), styles: { halign: 'right' as const } },
-      ]],
-      theme: 'plain',
-      styles: { fontSize: 9, cellPadding: { top: 6, bottom: 6, left: 3, right: 3 }, textColor: INK },
-      headStyles: { textColor: BURG, fontStyle: 'bold', fontSize: 7.5 },
-      footStyles: { textColor: INK, fontStyle: 'bold', fontSize: 10 },
-      columnStyles: miles ? { 1: { halign: 'right', cellWidth: 60 }, 2: { halign: 'right', cellWidth: 90 } } : { 1: { halign: 'right', cellWidth: 90 } },
-      margin: { left: M, right: M, top: 40 },
-      willDrawPage: () => stripe(),
-      didDrawCell: (d) => {
-        if (d.section === 'head' && d.column.index === 0) {
-          doc.setDrawColor(...BURG)
-          doc.setLineWidth(1)
-          doc.line(M, d.cell.y + d.cell.height, W - M, d.cell.y + d.cell.height)
-        }
-      },
+  const loads = st.lines.filter((l) => l.kind === 'load')
+  const extras = st.lines.filter((l) => l.kind === 'add')
+  const deds = st.lines.filter((l) => l.kind === 'deduct')
+  const sumOf = (xs: typeof st.lines) => xs.reduce((a, l) => a + Number(l.amount), 0)
+  const showRate = loads.some((l) => l.rate != null)
+  const showMiles = loads.some((l) => l.miles || l.dh_miles)
+  const dh = loads.reduce((a, l) => a + (Number(l.dh_miles) || 0), 0)
+  const mi = loads.reduce((a, l) => a + (Number(l.miles) || 0), 0)
+  const pct = st.pay_type === 'percent' && Number(st.pay_rate) ? ` (${Number(st.pay_rate)}%)` : ''
+
+  if (loads.length) {
+    const body = loads.map((l) => {
+      const sp = l.description.indexOf(' ')
+      const no = sp > 0 ? l.description.slice(0, sp) : l.description
+      const [from, to] = (sp > 0 ? l.description.slice(sp + 1) : '').split(/\s*→\s*/)
+      return [
+        no,
+        [short(l.pickup_date), from ?? ''].filter(Boolean).join('\n'),
+        [short(l.delivery_date), to ?? ''].filter(Boolean).join('\n'),
+        ...(showRate ? [l.rate != null ? money(Number(l.rate)) : ''] : []),
+        ...(showMiles ? [l.dh_miles ? String(l.dh_miles) : '', l.miles ? String(l.miles) : ''] : []),
+        money(Number(l.amount)),
+      ]
     })
-    return (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY
+    const rateTotal = loads.reduce((a, l) => a + (Number(l.rate) || 0), 0)
+    autoTable(doc, {
+      ...base,
+      startY: y,
+      head: [[
+        'LOAD #', 'PICKUP', 'DELIVERY',
+        ...(showRate ? [{ content: 'RATE', styles: R }] : []),
+        ...(showMiles ? [{ content: 'DH MI', styles: R }, { content: 'LOADED MI', styles: R }] : []),
+        { content: `PAY${pct}`, styles: R },
+      ]],
+      body,
+      foot: [[
+        { content: `${loads.length} load${loads.length === 1 ? '' : 's'}`, colSpan: 3 },
+        ...(showRate ? [{ content: money(rateTotal), styles: R }] : []),
+        ...(showMiles ? [{ content: dh ? String(dh) : '', styles: R }, { content: mi ? String(mi) : '', styles: R }] : []),
+        { content: money(sumOf(loads)), styles: R },
+      ]],
+      columnStyles: Object.fromEntries(
+        Array.from({ length: 4 + (showRate ? 1 : 0) + (showMiles ? 2 : 0) }, (_, i) => [i, i >= 3 ? { halign: 'right' as const } : {}]),
+      ),
+    })
+    y = lastY() + 16
   }
 
-  const earn = st.lines.filter((l) => l.kind !== 'deduct')
-  const ded = st.lines.filter((l) => l.kind === 'deduct')
-  const showMiles = st.pay_type === 'per_mile' || earn.some((l) => l.miles)
-  y = table(
-    y + 82,
-    'EARNINGS',
-    earn.map((l) => [clean(l.description), ...(showMiles ? [l.miles ? String(l.miles) : ''] : []), money(Number(l.amount))]),
-    'Gross pay',
-    Number(st.gross),
-    showMiles,
-  )
-  if (ded.length) {
-    y = table(y + 18, 'DEDUCTIONS', ded.map((l) => [clean(l.description), money(Number(l.amount))]), 'Total deductions', Number(st.deductions), false)
+  const items = (title: string, xs: typeof st.lines, label: string, neg: boolean) => {
+    autoTable(doc, {
+      ...base,
+      startY: y,
+      head: [[title, 'DATE', 'NOTES', { content: 'AMOUNT', styles: R }]],
+      body: xs.map((l) => [l.description, short(l.date), l.note ?? '', (neg ? '-' : '') + money(Number(l.amount))]),
+      foot: [[{ content: label, colSpan: 3, styles: R }, { content: (neg ? '-' : '') + money(sumOf(xs)), styles: R }]],
+      columnStyles: { 1: { cellWidth: 64 }, 3: { halign: 'right', cellWidth: 80 } },
+    })
+    y = lastY() + 16
   }
-  if (y > H - 140) {
+  if (extras.length) items('EXTRA PAY', extras, 'Total extra pay', false)
+  if (deds.length) items('EXPENSES & DEDUCTIONS', deds, 'Total expenses & deductions', true)
+
+  // Summary box
+  const rows: [string, string, boolean][] = [
+    ['Gross pay', money(Number(st.gross)), false],
+    ['Expenses & deductions', '-' + money(Number(st.deductions)), false],
+    [`Net pay${st.truck ? ` (truck ${st.truck})` : ''}`, money(Number(st.net)), true],
+  ]
+  if (ytd != null) rows.push([`Year to date net pay (through ${short(st.period_end)})`, money(ytd), false])
+  const boxH = rows.length * 20 + 16
+  if (y + boxH > H - 60) {
     doc.addPage()
     stripe()
-    y = 60
+    y = 50
   }
-  y += 24
+  const bw = 270
   doc.setFillColor(...ROSE)
-  doc.roundedRect(W - M - 220, y, 220, 40, 8, 8, 'F')
-  doc.setFont('helvetica', 'bold')
-  doc.setFontSize(10)
-  doc.setTextColor(...INK)
-  doc.text('NET PAY', W - M - 206, y + 25)
-  doc.setFontSize(15)
-  doc.setTextColor(...BURG)
-  doc.text(money(Number(st.net)), W - M - 14, y + 26, { align: 'right' })
+  doc.roundedRect(W - M - bw, y, bw, boxH, 8, 8, 'F')
+  rows.forEach(([k, v, strong], i) => {
+    const ry = y + 22 + i * 20
+    doc.setFont('helvetica', strong ? 'bold' : 'normal')
+    doc.setFontSize(strong ? 10.5 : 9)
+    doc.setTextColor(...(strong ? INK : MUTED))
+    doc.text(k, W - M - bw + 12, ry)
+    doc.setTextColor(...(strong ? BURG : INK))
+    doc.setFont('helvetica', 'bold')
+    doc.text(v, W - M - 12, ry, { align: 'right' })
+  })
   if (st.notes) {
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(8)
+    doc.setTextColor(...MUTED)
+    doc.text('NOTES', M, y + 14)
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(9)
-    doc.setTextColor(...MUTED)
-    doc.text(doc.splitTextToSize(`Notes: ${st.notes}`, W - 2 * M - 240), M, y + 14)
+    doc.setTextColor(...INK)
+    doc.text(doc.splitTextToSize(st.notes.replace(/\s*→\s*/g, ' to '), W - 2 * M - bw - 20), M, y + 28)
   }
 
   const pages = doc.getNumberOfPages()
@@ -943,7 +1003,7 @@ export async function settlementPdf(st: Settlement, driverName: string, s: Setti
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(8)
     doc.setTextColor(...MUTED)
-    doc.text(`${company}  ·  Settlement ${st.number}${pages > 1 ? `  ·  Page ${i} of ${pages}` : ''}`, W / 2, H - 32, { align: 'center' })
+    doc.text(`${company}  ·  Settlement ${st.number}  ·  ${driverName}${pages > 1 ? `  ·  Page ${i} of ${pages}` : ''}`, W / 2, H - 30, { align: 'center' })
   }
   return doc.output('blob')
 }

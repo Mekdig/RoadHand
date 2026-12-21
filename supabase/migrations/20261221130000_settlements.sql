@@ -14,6 +14,10 @@ create table if not exists public.driver_pay (
   -- Deductions taken every settlement, e.g. [{"description":"Insurance","amount":125}]
   recurring jsonb not null default '[]'::jsonb
     check (jsonb_typeof(recurring) = 'array' and jsonb_array_length(recurring) <= 20),
+  -- Per-mile pay also covers deadhead (empty) miles
+  pay_deadhead boolean not null default false,
+  -- Show each load's rate (gross before fees) on the driver's statement
+  show_rate boolean not null default true,
   updated_by uuid references public.profiles(id) on delete set null default auth.uid(),
   updated_at timestamptz not null default now(),
   check (pay_type <> 'percent' or pay_rate <= 100)
@@ -59,9 +63,12 @@ create table if not exists public.settlements (
   status text not null default 'Draft' check (status in ('Draft','Issued','Paid','Void')),
   pay_type text not null check (pay_type in ('percent','per_mile','flat')),
   pay_rate numeric(10,3) not null default 0,
+  pay_deadhead boolean not null default false,
+  truck text check (truck is null or length(truck) <= 40),
   -- [{"kind":"load","load_id":"…","description":"L-1004 Dallas, TX → Houston, TX","miles":240,"amount":1100},
   --  {"kind":"add","description":"Detention","amount":75},
-  --  {"kind":"deduct","description":"Fuel advance","amount":200}]
+  --  {"kind":"deduct","description":"Fuel","date":"2026-12-01","note":"Fuel 11/15 - 11/30","amount":200}]
+  -- Load lines may also carry rate, pickup_date, delivery_date, dh_miles.
   lines jsonb not null default '[]'::jsonb check (jsonb_typeof(lines) = 'array' and jsonb_array_length(lines) <= 300),
   gross numeric(12,2) not null default 0,
   deductions numeric(12,2) not null default 0,
@@ -125,7 +132,8 @@ begin
     end if;
     -- Only drafts can change their loads, amounts and dates
     if old.status <> 'Draft' and (new.lines <> old.lines or new.period_start <> old.period_start
-         or new.period_end <> old.period_end or new.pay_type <> old.pay_type or new.pay_rate <> old.pay_rate) then
+         or new.period_end <> old.period_end or new.pay_type <> old.pay_type or new.pay_rate <> old.pay_rate
+         or new.pay_deadhead <> old.pay_deadhead or new.truck is distinct from old.truck) then
       raise exception 'Reopen it as a draft to change amounts' using errcode = '23514';
     end if;
     select coalesce(array_agg((x->>'load_id')::uuid), '{}') into old_loads
@@ -145,6 +153,17 @@ begin
     if e ? 'miles' and e->'miles' <> 'null'::jsonb and (jsonb_typeof(e->'miles') <> 'number' or (e->>'miles')::numeric not between 0 and 100000) then
       raise exception 'Miles must be a number' using errcode = '23514';
     end if;
+    if e ? 'dh_miles' and e->'dh_miles' <> 'null'::jsonb and (jsonb_typeof(e->'dh_miles') <> 'number' or (e->>'dh_miles')::numeric not between 0 and 100000) then
+      raise exception 'Deadhead miles must be a number' using errcode = '23514';
+    end if;
+    if e ? 'rate' and e->'rate' <> 'null'::jsonb and (jsonb_typeof(e->'rate') <> 'number' or (e->>'rate')::numeric not between 0 and 10000000) then
+      raise exception 'Rate must be a number' using errcode = '23514';
+    end if;
+    if coalesce(length(e->>'note'), 0) > 200 then raise exception 'Notes can be up to 200 characters' using errcode = '23514'; end if;
+    begin
+      perform (nullif(e->>'date', ''))::date, (nullif(e->>'pickup_date', ''))::date, (nullif(e->>'delivery_date', ''))::date;
+    exception when others then raise exception 'A date on a line isn''t valid' using errcode = '23514';
+    end;
     if e->>'kind' = 'load' then
       begin lid := (e->>'load_id')::uuid; exception when others then lid := null; end;
       if lid is null then raise exception 'Load line without a load' using errcode = '23514'; end if;
@@ -217,10 +236,12 @@ begin
     raise exception 'Pick a valid pay period' using errcode = '23514';
   end if;
   select * into p from driver_pay where driver_id = dr.id;
-  if p.driver_id is null then p.pay_type := 'percent'; p.pay_rate := 0; p.recurring := '[]'::jsonb; end if;
+  if p.driver_id is null then
+    p.pay_type := 'percent'; p.pay_rate := 0; p.recurring := '[]'::jsonb; p.pay_deadhead := false; p.show_rate := true;
+  end if;
 
   for r in
-    select l.id, l.load_no, l.origin, l.dest, lr.rate
+    select l.id, l.load_no, l.origin, l.dest, l.pickup_date, l.delivery_date, lr.rate
       from loads l left join load_rates lr on lr.load_id = l.id
      where l.org_id = org and l.driver_id = dr.id and l.status = 'Empty'
        and coalesce(l.delivery_date, l.pickup_date, l.created_at::date) <= p_end
@@ -235,9 +256,11 @@ begin
     lines := lines || jsonb_build_array(jsonb_build_object(
       'kind', 'load', 'load_id', r.id,
       'description', left(r.load_no || ' ' || public.city_state(r.origin) || ' → ' || public.city_state(r.dest), 160),
-      'miles', null, 'amount', amt));
+      'pickup_date', r.pickup_date, 'delivery_date', r.delivery_date,
+      'miles', null, 'dh_miles', null, 'amount', amt)
+      || case when p.show_rate and r.rate is not null then jsonb_build_object('rate', r.rate) else '{}'::jsonb end);
   end loop;
-  lines := lines || coalesce((select jsonb_agg(jsonb_build_object('kind', 'deduct', 'description', e->>'description', 'amount', (e->>'amount')::numeric))
+  lines := lines || coalesce((select jsonb_agg(jsonb_build_object('kind', 'deduct', 'description', e->>'description', 'date', p_end, 'amount', (e->>'amount')::numeric))
                                 from jsonb_array_elements(p.recurring) e), '[]'::jsonb);
 
   insert into invoice_settings (org_id) values (org) on conflict (org_id) do nothing;
@@ -249,8 +272,8 @@ begin
   end loop;
   update invoice_settings set next_settlement_number = s.next_settlement_number + 1 where org_id = org;
 
-  insert into settlements (org_id, driver_id, number, period_start, period_end, pay_type, pay_rate, lines)
-  values (org, dr.id, num, p_start, p_end, p.pay_type, p.pay_rate, lines)
+  insert into settlements (org_id, driver_id, number, period_start, period_end, pay_type, pay_rate, pay_deadhead, truck, lines)
+  values (org, dr.id, num, p_start, p_end, p.pay_type, p.pay_rate, p.pay_deadhead, left(dr.truck, 40), lines)
   returning * into st;
   insert into audit_log (org_id, actor, action)
   values (org, auth.uid(), 'Created settlement ' || num || ' for ' || dr.name);

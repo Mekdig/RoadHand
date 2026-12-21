@@ -187,9 +187,21 @@ function PayTab({ driver, t, flash }: { driver: Driver; t: T; flash: (m: string)
     [driver.id],
   )
   const shown = rows.filter((s) => s.status === 'Issued' || s.status === 'Paid')
+  const ytdOf = (s: Settlement) =>
+    shown
+      .filter((x) => x.period_end.slice(0, 4) === s.period_end.slice(0, 4) && x.period_end <= s.period_end)
+      .reduce((a, x) => a + Number(x.net), 0)
+  const [year] = useState(() => new Date().getFullYear().toString())
+  const ytdNow = shown.filter((x) => x.period_end.slice(0, 4) === year).reduce((a, x) => a + Number(x.net), 0)
   if (shown.length === 0) return <div className="card pad muted">{t('pay_none')}</div>
   return (
     <div className="stack">
+      <div className="card pad row between">
+        <span className="muted">{t('pay_ytd')} {year}</span>
+        <b style={{ fontSize: 20 }} dir="ltr">
+          {money(ytdNow)}
+        </b>
+      </div>
       {shown.map((s) => (
         <div key={s.id} className="card pad stack" style={{ gap: 6 }}>
           <div className="row between">
@@ -199,7 +211,8 @@ function PayTab({ driver, t, flash }: { driver: Driver; t: T; flash: (m: string)
             <span className={s.status === 'Paid' ? 'pill ok' : 'pill warn'}>{s.status === 'Paid' ? t('pay_paid') : t('pay_issued')}</span>
           </div>
           <div className="muted small-text" dir="ltr">
-            {s.number} · {s.lines.filter((l) => l.kind === 'load').length} {t('pay_loads')} · {t('pay_gross')} {money(Number(s.gross))} · {t('pay_ded')} {money(Number(s.deductions))}
+            {s.number}
+            {s.truck ? ` · ${s.truck}` : ''} · {s.lines.filter((l) => l.kind === 'load').length} {t('pay_loads')} · {t('pay_gross')} {money(Number(s.gross))} · {t('pay_ded')} {money(Number(s.deductions))}
           </div>
           <div className="row between">
             <span>
@@ -208,7 +221,7 @@ function PayTab({ driver, t, flash }: { driver: Driver; t: T; flash: (m: string)
             <button
               className="small"
               onClick={() =>
-                void settlementPdf(s, driver.name, DEFAULT_SETTINGS, org?.name ?? '')
+                void settlementPdf(s, driver.name, DEFAULT_SETTINGS, org?.name ?? '', ytdOf(s))
                   .then((b) => saveBlob(b, `Settlement ${s.number}.pdf`))
                   .catch(() => flash(t('error')))
               }
