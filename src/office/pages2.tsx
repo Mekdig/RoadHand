@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { supabase, errorMessage } from '../lib/supabase'
 import { useLive } from '../lib/useLive'
-import { fmtDate, fmtDateTime, fmtTime, hoursBetween, inRange, toLocalInput, type DateRange } from '../lib/format'
+import { isoDate, fmtDate, fmtDateTime, fmtTime, hoursBetween, inRange, toLocalInput, type DateRange } from '../lib/format'
 import { downloadCsv, downloadPdf, type Sheet } from '../lib/export'
 import {
   NOTIFY_EVENTS,
@@ -258,7 +258,7 @@ export function TimeClock() {
   const [range, setRange] = useState<DateRange>({ preset: 'week', from: '', to: '' })
   const mine = entries.filter((e) => e.profile_id === me.id)
   const open = mine.find((e) => !e.out_at)
-  const shown = (isOwner ? entries : mine).filter((e) => inRange(e.in_at.slice(0, 10), range))
+  const shown = (isOwner ? entries : mine).filter((e) => inRange(isoDate(new Date(e.in_at)), range))
   const pendingFor = (id: string) => edits.find((x) => x.entry_id === id && x.status === 'Pending')
 
   async function clock(kind: 'in' | 'out') {

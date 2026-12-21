@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { AuthProvider, useAuth } from './auth/AuthProvider'
-import { ChangePasswordModal, SetNewPassword } from './screens/Password'
+import { SetNewPassword } from './screens/Password'
+import { ProfileModal } from './screens/Profile'
 import { SignIn } from './screens/SignIn'
 import { CreateCarrier } from './screens/CreateCarrier'
 import { JoinCarrier } from './screens/JoinCarrier'
@@ -140,12 +141,12 @@ function Office() {
         <div className="side-foot">
           <ThemeSelect />
           <button className="small" onClick={() => setPwOpen(true)}>
-            Change password
+            My profile
           </button>
           <button className="small" onClick={() => void signOut()}>
             Sign out
           </button>
-          {pwOpen && <ChangePasswordModal onClose={() => setPwOpen(false)} />}
+          {pwOpen && <ProfileModal onClose={() => setPwOpen(false)} />}
         </div>
       </aside>
       <main className="main">
