@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { errorMessage, supabase } from '../lib/supabase'
 import { useLive } from '../lib/useLive'
-import { uploadLoadDoc } from '../lib/docs'
+import { openDoc, uploadLoadDoc } from '../lib/docs'
 import { DEFAULT_SETTINGS, LAYOUTS, billOfSalePdf, invoicePdf, money, saveBlob } from '../lib/invoicePdf'
 import type { BillOfSale, DriverRequest, Invoice, InvoiceLine, InvoiceSettings, InvoiceStatus, Load, LoadDoc } from '../lib/types'
 import { useAuth } from '../auth/AuthProvider'
@@ -561,6 +561,18 @@ function InvoiceEditor({
           <b style={{ fontSize: 20 }}>{money(draft ? total : Number(inv.total))}</b>
         </div>
 
+        {docs.some((d) => d.doc_type === 'RC') && (
+          <div className="row">
+            <span className="muted small-text">Rate confirmation:</span>
+            {docs
+              .filter((d) => d.doc_type === 'RC')
+              .map((d) => (
+                <button key={d.id} type="button" className="small" onClick={() => openDoc(d).catch((e) => setErr(errorMessage(e)))}>
+                  View {d.filename}
+                </button>
+              ))}
+          </div>
+        )}
         {!draft && inv.status !== 'Void' && !inv.bill_of_sale_id && (
           <p className="note">This invoice was sent, so it's locked. To change it, void it and create a new one.</p>
         )}

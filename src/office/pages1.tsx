@@ -18,10 +18,13 @@ import { Empty, Modal, PageHead, RangeBar } from '../ui/ui'
 import { useOffice } from './OfficeContext'
 import { ExpiryPill, useComplianceAlerts } from './Compliance'
 import { WARN_DAYS, expiryState } from '../lib/compliance'
+import { parseRate, saveLoadRate } from '../lib/rates'
+import { money } from '../lib/invoicePdf'
 import {
   EmailComposer,
   LoadDetail,
   LoadFields,
+  RateField,
   LoadTable,
   NewLoadModal,
   cleanDraft,
@@ -184,7 +187,13 @@ export function RateCons() {
 
   const [reading, setReading] = useState<'idle' | 'reading' | 'done' | 'notext'>('idle')
   const [filled, setFilled] = useState<string[]>([])
-  const [guessed, setGuessed] = useState<RateConGuess>({})
+  const [guessed, setGuessed] = useState<Omit<RateConGuess, 'rate'>>({})
+  const [rate, setRate] = useState('')
+  const [guessedRate, setGuessedRate] = useState<string | null>(null)
+  const rateRef = useRef(rate)
+  useEffect(() => {
+    rateRef.current = rate
+  }, [rate])
 
   function choose(f: File | null, keepNotice = false) {
     if (preview) URL.revokeObjectURL(preview)
@@ -193,10 +202,12 @@ export function RateCons() {
     // Clear values that came from the previous file (unless the user changed them)
     setDraft((d) => {
       const next = { ...d }
-      for (const [key, v] of Object.entries(guessed) as [keyof RateConGuess, string][]) if (next[key] === v) next[key] = '' as never
+      for (const [key, v] of Object.entries(guessed) as [keyof typeof guessed, string][]) if (next[key] === v) next[key] = '' as never
       return next
     })
     setGuessed({})
+    setRate((r) => (guessedRate !== null && r === guessedRate ? '' : r))
+    setGuessedRate(null)
     setFilled([])
     setReading('idle')
     if (!keepNotice) setCreated(null)
@@ -215,13 +226,19 @@ export function RateCons() {
         setReading('notext')
         return
       }
-      const guess = parseRateCon(lines)
-      const keys = (Object.keys(guess) as (keyof RateConGuess)[]).filter((key) => !String(draftRef.current[key] ?? '').trim())
-      const applied: RateConGuess = {}
+      const { rate: foundRate, ...guess } = parseRateCon(lines)
+      const keys = (Object.keys(guess) as (keyof typeof guess)[]).filter((key) => !String(draftRef.current[key] ?? '').trim())
+      const applied: typeof guess = {}
       for (const key of keys) applied[key] = guess[key]
       setDraft((d) => ({ ...d, ...applied }))
       setGuessed(applied)
-      setFilled(keys.map((key) => GUESS_LABELS[key]))
+      const labels = keys.map((key) => GUESS_LABELS[key])
+      if (foundRate && !rateRef.current.trim()) {
+        setRate(foundRate)
+        setGuessedRate(foundRate)
+        labels.push(GUESS_LABELS.rate)
+      }
+      setFilled(labels)
       setReading('done')
     } catch {
       setReading('notext')
@@ -231,6 +248,7 @@ export function RateCons() {
   async function create(e: FormEvent) {
     e.preventDefault()
     if (!file) return
+    if (Number.isNaN(parseRate(rate))) return setErr('The rate must be a number, like 2450 or 2450.00.')
     setBusy(true)
     setErr(null)
     try {
@@ -241,9 +259,12 @@ export function RateCons() {
         .single<Load>()
       if (error) throw error
       await uploadLoadDoc(me.org_id, data.id, 'RC', file, file.name)
+      if (rate.trim()) await saveLoadRate(me.org_id, data.id, rate)
       choose(null, true)
       setCreated(data)
       setDraft(emptyDraft(me.id))
+      setRate('')
+      setGuessedRate(null)
     } catch (e2) {
       setErr(errorMessage(e2))
     }
@@ -260,7 +281,7 @@ export function RateCons() {
       />
       {created && (
         <div className="notice">
-          Created <b>{created.load_no}</b> with the rate confirmation attached.
+          Created <b>{created.load_no}</b> with the rate confirmation saved on the load.
         </div>
       )}
       {!file ? (
@@ -304,6 +325,9 @@ export function RateCons() {
               </div>
             )}
             <LoadFields value={draft} onChange={setDraft} />
+            <div className="grid2">
+              <RateField value={rate} onChange={setRate} auto={guessedRate !== null && rate === guessedRate} />
+            </div>
             {err && <p className="error">{err}</p>}
             <div className="actions">
               <button className="primary" disabled={busy}>
@@ -313,7 +337,78 @@ export function RateCons() {
           </form>
         </div>
       )}
+      <SavedRateCons />
     </section>
+  )
+}
+
+/** Every rate confirmation saved on a load, newest first, with the load and its rate. */
+function SavedRateCons() {
+  const { loads } = useScopedLoads()
+  const { rows: docs } = useLive<LoadDoc>(['load_docs'], () =>
+    supabase.from('load_docs').select('*').eq('doc_type', 'RC').order('created_at', { ascending: false }).limit(200),
+  )
+  const { rows: rates } = useLive<{ load_id: string; rate: number }>(['load_rates'], () =>
+    supabase.from('load_rates').select('load_id,rate'),
+  )
+  const [q, setQ] = useState('')
+  const [open, setOpen] = useState<Load | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const loadOf = (id: string) => loads.find((l) => l.id === id)
+  const needle = q.trim().toLowerCase()
+  const shown = docs.filter((d) => {
+    const l = loadOf(d.load_id)
+    return l && (!needle || [l.load_no, l.ref, l.broker, d.filename].some((x) => x?.toLowerCase().includes(needle)))
+  })
+  if (!docs.length) return null
+  return (
+    <div className="stack">
+      <div className="row between">
+        <h3>Saved rate confirmations</h3>
+        <input placeholder="Search load #, ref, broker…" value={q} onChange={(e) => setQ(e.target.value)} style={{ maxWidth: 260 }} />
+      </div>
+      {err && <p className="error">{err}</p>}
+      <div className="card table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Load</th>
+              <th>Broker</th>
+              <th>File</th>
+              <th style={{ textAlign: 'right' }}>Rate</th>
+              <th>Uploaded</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((d) => {
+              const l = loadOf(d.load_id)!
+              const r = rates.find((x) => x.load_id === l.id)
+              return (
+                <tr key={d.id}>
+                  <td className="nowrap">
+                    <button className="link" onClick={() => setOpen(l)}>
+                      <b>{l.load_no}</b>
+                    </button>{' '}
+                    <span className="muted small-text">{l.ref}</span>
+                  </td>
+                  <td>{l.broker}</td>
+                  <td className="small-text">{d.filename}</td>
+                  <td style={{ textAlign: 'right' }}>{r ? money(Number(r.rate)) : <span className="muted">—</span>}</td>
+                  <td className="small-text nowrap">{fmtDateTime(d.created_at)}</td>
+                  <td style={{ textAlign: 'right' }}>
+                    <button className="small" onClick={() => openDoc(d).catch((e) => setErr(errorMessage(e)))}>
+                      View
+                    </button>
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+      {open && <LoadDetail load={open} onClose={() => setOpen(null)} />}
+    </div>
   )
 }
 

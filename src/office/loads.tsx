@@ -18,6 +18,8 @@ import {
 import { Empty, Modal, StatusPill } from '../ui/ui'
 import { useOffice } from './OfficeContext'
 import { LoadInvoiceButton } from './Invoices'
+import { parseRate, saveLoadRate, useLoadRate } from '../lib/rates'
+import { money } from '../lib/invoicePdf'
 
 /** Loads visible in the current scope (owner: all; dispatcher: own; view-as: that dispatcher's). */
 export function useScopedLoads() {
@@ -223,13 +225,39 @@ export function LoadFields({ value, onChange }: { value: LoadDraft; onChange: (d
   )
 }
 
+/** Rate input shared by the load forms. Only the office ever sees the rate. */
+export function RateField({ value, onChange, auto }: { value: string; onChange: (v: string) => void; auto?: boolean }) {
+  const bad = Number.isNaN(parseRate(value))
+  return (
+    <div className="stack" style={{ gap: 4 }}>
+      <label>
+        Rate ($)
+        <input
+          inputMode="decimal"
+          placeholder="e.g. 2450.00"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          aria-invalid={bad || undefined}
+          aria-describedby="rate-help"
+        />
+      </label>
+      <small id="rate-help" className={bad ? 'error' : 'muted'}>
+        {bad ? 'Enter a number, like 2450 or 2450.00.' : auto ? 'Read from the rate confirmation. ' : ''}
+        {!bad && 'Only the office sees the rate. New invoices start with it.'}
+      </small>
+    </div>
+  )
+}
+
 export function NewLoadModal({ onClose, onCreated }: { onClose: () => void; onCreated?: (l: Load) => void }) {
   const { me } = useOffice()
   const [draft, setDraft] = useState<LoadDraft>(() => emptyDraft(me.id))
+  const [rate, setRate] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   async function submit(e: FormEvent) {
     e.preventDefault()
+    if (Number.isNaN(parseRate(rate))) return setErr('The rate must be a number, like 2450 or 2450.00.')
     setBusy(true)
     setErr(null)
     const { data, error } = await supabase
@@ -237,8 +265,17 @@ export function NewLoadModal({ onClose, onCreated }: { onClose: () => void; onCr
       .insert({ ...cleanDraft(draft), org_id: me.org_id })
       .select()
       .single<Load>()
+    if (error) {
+      setBusy(false)
+      return setErr(errorMessage(error))
+    }
+    try {
+      if (rate.trim()) await saveLoadRate(me.org_id, data.id, rate)
+    } catch (e2) {
+      setBusy(false)
+      return setErr(`Load created, but the rate wasn't saved: ${errorMessage(e2)}`)
+    }
     setBusy(false)
-    if (error) return setErr(errorMessage(error))
     onCreated?.(data)
     onClose()
   }
@@ -246,6 +283,9 @@ export function NewLoadModal({ onClose, onCreated }: { onClose: () => void; onCr
     <Modal title="New load" onClose={onClose} wide>
       <form className="stack" onSubmit={submit}>
         <LoadFields value={draft} onChange={setDraft} />
+        <div className="grid2">
+          <RateField value={rate} onChange={setRate} />
+        </div>
         {err && <p className="error">{err}</p>}
         <div className="actions">
           <button type="button" className="ghost" onClick={onClose}>
@@ -352,6 +392,7 @@ function Originals({ load: l }: { load: Load }) {
 
 function LoadDetails({ load: l }: { load: Load }) {
   const { nameOf, driverName } = useOffice()
+  const rate = useLoadRate(l.id)
   const { rows: history } = useLive<StatusHistory>(
     ['load_status_history', 'loads'],
     () => supabase.from('load_status_history').select('*').eq('load_id', l.id).order('at', { ascending: false }),
@@ -387,6 +428,8 @@ function LoadDetails({ load: l }: { load: Load }) {
         <span>
           {[l.commodity, l.weight && `${l.weight} lbs`].filter(Boolean).join(', ') || '—'}
         </span>
+        <span>Rate</span>
+        <span>{rate == null ? <span className="muted">Not set (Edit load to add it)</span> : <b>{money(rate)}</b>}</span>
         <span>Originals</span>
         <Originals load={l} />
       </div>
@@ -414,14 +457,30 @@ function EditLoad({ load, onDone }: { load: Load; onDone: () => void }) {
     void _id; void _o; void _s; void _c; void _ra; void _rb
     return { ...rest, ref: rest.ref ?? '', broker: rest.broker ?? '', broker_email: rest.broker_email ?? '' }
   })
+  const savedRate = useLoadRate(load.id)
+  const [rate, setRate] = useState('')
+  const [rateTouched, setRateTouched] = useState(false)
+  useEffect(() => {
+    if (!rateTouched) setRate(savedRate == null ? '' : savedRate.toFixed(2))
+  }, [savedRate, rateTouched])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   async function save(e: FormEvent) {
     e.preventDefault()
+    if (Number.isNaN(parseRate(rate))) return setErr('The rate must be a number, like 2450 or 2450.00.')
     setBusy(true)
     const { error } = await supabase.from('loads').update(cleanDraft(draft)).eq('id', load.id)
+    if (error) {
+      setBusy(false)
+      return setErr(errorMessage(error))
+    }
+    try {
+      if (rate.trim() !== (savedRate == null ? '' : savedRate.toFixed(2))) await saveLoadRate(load.org_id, load.id, rate)
+    } catch (e2) {
+      setBusy(false)
+      return setErr(errorMessage(e2))
+    }
     setBusy(false)
-    if (error) return setErr(errorMessage(error))
     onDone()
   }
   async function remove() {
@@ -432,6 +491,15 @@ function EditLoad({ load, onDone }: { load: Load; onDone: () => void }) {
   return (
     <form className="stack" onSubmit={save}>
       <LoadFields value={draft} onChange={setDraft} />
+      <div className="grid2">
+        <RateField
+          value={rate}
+          onChange={(v) => {
+            setRateTouched(true)
+            setRate(v)
+          }}
+        />
+      </div>
       {err && <p className="error">{err}</p>}
       <div className="actions">
         <button type="button" className="ghost danger" onClick={remove}>
