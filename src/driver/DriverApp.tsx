@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { ChangePasswordModal } from '../screens/Password'
+import { ProfileModal } from '../screens/Profile'
 import { useAuth } from '../auth/AuthProvider'
 import { supabase, errorMessage } from '../lib/supabase'
 import { useLive } from '../lib/useLive'
@@ -120,15 +120,21 @@ export function DriverApp({ actingFor, onExit }: { actingFor?: Driver; onExit?: 
             <>
               <ThemeSelect />
               <button className="small" onClick={() => setPwOpen(true)}>
-                {t('password')}
+                {t('profile')}
               </button>
               <button className="small" onClick={() => void signOut()}>
                 {t('signout')}
               </button>
               {pwOpen && (
-                <ChangePasswordModal
+                <ProfileModal
                   onClose={() => setPwOpen(false)}
                   labels={{
+                    title: t('profile'), name: t('pf_name'), phone: t('pf_phone'), email: t('pf_email'), role: t('pf_role'),
+                    carrier: t('pf_carrier'), save: t('pf_save'), saving: t('saving'), saved: t('pf_saved'), cancel: t('pw_cancel'),
+                    changeEmail: t('pf_change_email'), newEmail: t('pf_new_email'), sendLink: t('pf_send_link'),
+                    emailSent: t('pf_email_sent'), pending: t('pf_pending'), password: t('pw_title'),
+                  }}
+                  passwordLabels={{
                     title: t('pw_title'), current: t('pw_current'), next: t('pw_new'), confirm: t('pw_confirm'),
                     mismatch: t('pw_mismatch'), short: t('pw_short'), wrongCurrent: t('pw_wrong'), save: t('pw_save'),
                     saving: t('saving'), done: t('pw_done'), cancel: t('pw_cancel'),

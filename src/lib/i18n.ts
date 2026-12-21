@@ -7,6 +7,10 @@ export const LANGS = [
 export type Lang = (typeof LANGS)[number][0]
 
 const en = {
+  profile: 'My profile', pf_name: 'Full name', pf_phone: 'Phone', pf_email: 'Email', pf_role: 'Role', pf_carrier: 'Carrier',
+  pf_save: 'Save changes', pf_saved: 'Saved.', pf_change_email: 'Change email', pf_new_email: 'New email address',
+  pf_send_link: 'Send confirmation link', pf_pending: 'Waiting for confirmation:',
+  pf_email_sent: 'Check your inbox. We sent confirmation links to your current and new email. Your email changes once you confirm.',
   password: 'Password', pw_title: 'Change password', pw_current: 'Current password', pw_new: 'New password',
   pw_confirm: 'Confirm new password', pw_mismatch: 'The two new passwords do not match.', pw_short: 'Use at least 8 characters.',
   pw_wrong: 'Your current password is not correct.', pw_save: 'Save new password', pw_done: 'Your password was changed.', pw_cancel: 'Cancel',
@@ -28,6 +32,10 @@ const en = {
 type Dict = Record<keyof typeof en, string>
 
 const am: Dict = {
+  profile: 'የእኔ መገለጫ', pf_name: 'ሙሉ ስም', pf_phone: 'ስልክ', pf_email: 'ኢሜይል', pf_role: 'ሚና', pf_carrier: 'ኩባንያ',
+  pf_save: 'ለውጦችን አስቀምጥ', pf_saved: 'ተቀምጧል።', pf_change_email: 'ኢሜይል ቀይር', pf_new_email: 'አዲስ ኢሜይል አድራሻ',
+  pf_send_link: 'የማረጋገጫ ሊንክ ላክ', pf_pending: 'ማረጋገጫ በመጠባበቅ ላይ:',
+  pf_email_sent: 'ኢሜይልዎን ይመልከቱ። ወደ አሁኑ እና አዲሱ ኢሜይልዎ የማረጋገጫ ሊንኮች ልከናል። ካረጋገጡ በኋላ ኢሜይልዎ ይቀየራል።',
   password: 'የይለፍ ቃል', pw_title: 'የይለፍ ቃል ቀይር', pw_current: 'አሁን ያለው የይለፍ ቃል', pw_new: 'አዲስ የይለፍ ቃል',
   pw_confirm: 'አዲሱን የይለፍ ቃል ያረጋግጡ', pw_mismatch: 'ሁለቱ አዲስ የይለፍ ቃሎች አይመሳሰሉም።', pw_short: 'ቢያንስ 8 ቁምፊዎች ይጠቀሙ።',
   pw_wrong: 'አሁን ያለው የይለፍ ቃል ትክክል አይደለም።', pw_save: 'አዲሱን የይለፍ ቃል አስቀምጥ', pw_done: 'የይለፍ ቃልዎ ተቀይሯል።', pw_cancel: 'ሰርዝ',
@@ -48,6 +56,10 @@ const am: Dict = {
 }
 
 const es: Dict = {
+  profile: 'Mi perfil', pf_name: 'Nombre completo', pf_phone: 'Teléfono', pf_email: 'Correo', pf_role: 'Rol', pf_carrier: 'Empresa',
+  pf_save: 'Guardar cambios', pf_saved: 'Guardado.', pf_change_email: 'Cambiar correo', pf_new_email: 'Nuevo correo',
+  pf_send_link: 'Enviar enlace de confirmación', pf_pending: 'Esperando confirmación:',
+  pf_email_sent: 'Revisa tu correo. Enviamos enlaces de confirmación a tu correo actual y al nuevo. El cambio se aplica cuando confirmes.',
   password: 'Contraseña', pw_title: 'Cambiar contraseña', pw_current: 'Contraseña actual', pw_new: 'Nueva contraseña',
   pw_confirm: 'Confirma la nueva contraseña', pw_mismatch: 'Las dos contraseñas nuevas no coinciden.', pw_short: 'Usa al menos 8 caracteres.',
   pw_wrong: 'Tu contraseña actual no es correcta.', pw_save: 'Guardar nueva contraseña', pw_done: 'Tu contraseña fue cambiada.', pw_cancel: 'Cancelar',
@@ -68,6 +80,10 @@ const es: Dict = {
 }
 
 const ar: Dict = {
+  profile: 'ملفي الشخصي', pf_name: 'الاسم الكامل', pf_phone: 'الهاتف', pf_email: 'البريد الإلكتروني', pf_role: 'الدور', pf_carrier: 'الشركة',
+  pf_save: 'حفظ التغييرات', pf_saved: 'تم الحفظ.', pf_change_email: 'تغيير البريد', pf_new_email: 'البريد الإلكتروني الجديد',
+  pf_send_link: 'إرسال رابط التأكيد', pf_pending: 'بانتظار التأكيد:',
+  pf_email_sent: 'تحقق من بريدك. أرسلنا روابط تأكيد إلى بريدك الحالي والجديد. يتغير بريدك بعد التأكيد.',
   password: 'كلمة المرور', pw_title: 'تغيير كلمة المرور', pw_current: 'كلمة المرور الحالية', pw_new: 'كلمة المرور الجديدة',
   pw_confirm: 'تأكيد كلمة المرور الجديدة', pw_mismatch: 'كلمتا المرور الجديدتان غير متطابقتين.', pw_short: 'استخدم 8 أحرف على الأقل.',
   pw_wrong: 'كلمة المرور الحالية غير صحيحة.', pw_save: 'حفظ كلمة المرور الجديدة', pw_done: 'تم تغيير كلمة المرور.', pw_cancel: 'إلغاء',
