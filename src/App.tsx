@@ -25,6 +25,7 @@ import { AccessPanel, Activity, Chats, Reports, Settings, TimeClock } from './of
 import { DriverApp } from './driver/DriverApp'
 import { Schedule } from './office/Schedule'
 import { Compliance, useComplianceAlerts } from './office/Compliance'
+import { Invoices, isOverdue, useInvoices } from './office/Invoices'
 import { Logo } from './ui/ui'
 import { ThemeSelect } from './ui/ThemeSelect'
 
@@ -46,6 +47,7 @@ const PAGES: Page[] = [
   { id: 'docs', label: 'Document hub', group: 'Loads', roles: ['owner', 'dispatcher'], render: () => <DocumentHub /> },
   { id: 'requests', label: 'Accessory requests', group: 'Loads', roles: ['owner', 'dispatcher'], render: () => <Requests /> },
   { id: 'inbox', label: 'Broker emails', group: 'Loads', roles: ['owner', 'dispatcher'], render: () => <BrokerInbox /> },
+  { id: 'invoices', label: 'Invoices', group: 'Loads', roles: ['owner', 'dispatcher'], render: () => <Invoices /> },
   { id: 'drivers', label: 'Drivers', group: 'People', roles: ['owner', 'dispatcher'], render: () => <Drivers /> },
   { id: 'compliance', label: 'Compliance', group: 'People', roles: ['owner', 'dispatcher'], render: (go) => <Compliance go={go} /> },
   { id: 'chats', label: 'Chats', group: 'People', roles: ['owner', 'dispatcher'], render: () => <Chats /> },
@@ -85,7 +87,9 @@ function useBadges() {
   )
   const mine = new Set(loads.filter((l) => !scope || l.dispatcher_id === scope).map((l) => l.id))
   const alerts = useComplianceAlerts()
+  const { rows: invoices } = useInvoices()
   return {
+    invoices: invoices.filter((i) => mine.has(i.load_id) && isOverdue(i)).length,
     compliance: alerts.length,
     requests: reqs.filter((r) => mine.has(r.load_id)).length,
     inbox: mail.filter((m) => mine.has(m.load_id)).length,

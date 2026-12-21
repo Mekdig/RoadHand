@@ -1,0 +1,688 @@
+import { useEffect, useState, type FormEvent } from 'react'
+import { errorMessage, supabase } from '../lib/supabase'
+import { useLive } from '../lib/useLive'
+import { uploadLoadDoc } from '../lib/docs'
+import { DEFAULT_SETTINGS, invoicePdf, money, saveBlob } from '../lib/invoicePdf'
+import type { DriverRequest, Invoice, InvoiceLine, InvoiceSettings, InvoiceStatus, Load, LoadDoc } from '../lib/types'
+import { useAuth } from '../auth/AuthProvider'
+import { Empty, Modal, PageHead } from '../ui/ui'
+import { useOffice } from './OfficeContext'
+import { EmailComposer, useScopedLoads } from './loads'
+
+const QUICK_LINES = ['Linehaul', 'Fuel surcharge', 'Detention', 'Layover', 'Lumper', 'TONU', 'Other']
+
+const today = () => {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+const fmtDay = (iso: string) => {
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+}
+export const isOverdue = (i: Invoice) => i.status === 'Sent' && i.due_date < today()
+
+export function useInvoices() {
+  return useLive<Invoice>(['invoices'], () => supabase.from('invoices').select('*').order('created_at', { ascending: false }))
+}
+
+export function useInvoiceSettings() {
+  const { me } = useOffice()
+  const { rows } = useLive<InvoiceSettings>(['invoice_settings'], () =>
+    supabase.from('invoice_settings').select('*').eq('org_id', me.org_id),
+  )
+  return { ...DEFAULT_SETTINGS, ...(rows[0] ?? {}) } as Omit<InvoiceSettings, 'org_id'>
+}
+
+export function InvoicePill({ inv }: { inv: Invoice }) {
+  const cls = inv.status === 'Paid' ? 'pill ok' : inv.status === 'Void' ? 'pill' : isOverdue(inv) ? 'pill bad' : inv.status === 'Sent' ? 'pill warn' : 'pill burg'
+  return <span className={cls}>{isOverdue(inv) ? 'Overdue' : inv.status === 'Sent' ? 'Sent, unpaid' : inv.status}</span>
+}
+
+/* ---------------- Invoices page ---------------- */
+type Filter = 'All' | 'Draft' | 'Unpaid' | 'Overdue' | 'Paid' | 'Void'
+
+export function Invoices() {
+  const { readOnly } = useOffice()
+  const { loads } = useScopedLoads()
+  const { rows: invoices } = useInvoices()
+  const [filter, setFilter] = useState<Filter>('All')
+  const [open, setOpen] = useState<Invoice | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const loadIds = new Set(loads.map((l) => l.id))
+  const mine = invoices.filter((i) => loadIds.has(i.load_id))
+  const active = new Set(mine.filter((i) => i.status !== 'Void').map((i) => i.load_id))
+  const ready = loads.filter((l) => l.status === 'Empty' && !active.has(l.id))
+  const loadOf = (id: string) => loads.find((l) => l.id === id)
+  const sum = (xs: Invoice[]) => xs.reduce((a, i) => a + Number(i.total), 0)
+  const unpaid = mine.filter((i) => i.status === 'Sent')
+  const overdue = unpaid.filter(isOverdue)
+  const month = today().slice(0, 7)
+  const paidMonth = mine.filter((i) => i.status === 'Paid' && (i.paid_at ?? '').slice(0, 7) === month)
+  const shown = mine.filter((i) =>
+    filter === 'All' ? i.status !== 'Void'
+      : filter === 'Unpaid' ? i.status === 'Sent'
+        : filter === 'Overdue' ? isOverdue(i)
+          : i.status === filter,
+  )
+
+  async function create(l: Load) {
+    setErr(null)
+    const { data, error } = await supabase.rpc('create_invoice', { p_load: l.id })
+    if (error) return setErr(errorMessage(error))
+    setOpen(data as Invoice)
+  }
+
+  return (
+    <section className="stack">
+      <PageHead title="Invoices" sub="Bill brokers for delivered loads, email the invoice with the paperwork, and track payment." />
+      <div className="row">
+        <div className="card pad" style={{ minWidth: 170 }}>
+          <div className="muted small-text">Unpaid ({unpaid.length})</div>
+          <b style={{ fontSize: 22 }}>{money(sum(unpaid))}</b>
+        </div>
+        <div className="card pad" style={{ minWidth: 170 }}>
+          <div className="muted small-text">Overdue ({overdue.length})</div>
+          <b style={{ fontSize: 22, color: overdue.length ? 'var(--danger)' : undefined }}>{money(sum(overdue))}</b>
+        </div>
+        <div className="card pad" style={{ minWidth: 170 }}>
+          <div className="muted small-text">Paid this month ({paidMonth.length})</div>
+          <b style={{ fontSize: 22 }}>{money(sum(paidMonth))}</b>
+        </div>
+      </div>
+      {err && <p className="error">{err}</p>}
+
+      {ready.length > 0 && (
+        <div className="card pad stack">
+          <h3>Ready to invoice ({ready.length})</h3>
+          <p className="muted small-text">Delivered loads that don't have an invoice yet.</p>
+          <div className="table-wrap">
+            <table>
+              <tbody>
+                {ready.map((l) => (
+                  <tr key={l.id}>
+                    <td className="nowrap">
+                      <b>{l.load_no}</b> <span className="muted small-text">{l.ref}</span>
+                    </td>
+                    <td>{l.broker || <span className="muted">No broker</span>}</td>
+                    <td className="small-text">{l.delivery_date ? fmtDay(l.delivery_date) : ''}</td>
+                    <td style={{ textAlign: 'right' }}>
+                      {!readOnly && (
+                        <button className="small primary" onClick={() => void create(l)}>
+                          Create invoice
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      <div className="row">
+        {(['All', 'Draft', 'Unpaid', 'Overdue', 'Paid', 'Void'] as Filter[]).map((f) => (
+          <button key={f} className={filter === f ? 'small primary' : 'small'} onClick={() => setFilter(f)}>
+            {f}
+          </button>
+        ))}
+      </div>
+      {shown.length === 0 ? (
+        <Empty>No invoices in this view.</Empty>
+      ) : (
+        <div className="card table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Invoice</th>
+                <th>Load</th>
+                <th>Bill to</th>
+                <th>Date</th>
+                <th>Due</th>
+                <th style={{ textAlign: 'right' }}>Total</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((i) => (
+                <tr key={i.id} className="click" onClick={() => setOpen(i)}>
+                  <td className="nowrap">
+                    <b>{i.number}</b>
+                  </td>
+                  <td className="nowrap">{loadOf(i.load_id)?.load_no}</td>
+                  <td>{i.bill_to_name}</td>
+                  <td className="nowrap small-text">{fmtDay(i.issue_date)}</td>
+                  <td className="nowrap small-text">{fmtDay(i.due_date)}</td>
+                  <td className="nowrap" style={{ textAlign: 'right' }}>
+                    {money(Number(i.total))}
+                  </td>
+                  <td>
+                    <InvoicePill inv={i} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {open && loadOf(open.load_id) && (
+        <InvoiceEditor invoice={open} load={loadOf(open.load_id)!} onClose={() => setOpen(null)} onReplace={setOpen} />
+      )}
+    </section>
+  )
+}
+
+/* ---------------- Invoice button for a load's detail view ---------------- */
+export function LoadInvoiceButton({ load }: { load: Load }) {
+  const { canEdit, readOnly } = useOffice()
+  const { rows } = useLive<Invoice>(['invoices'], () =>
+    supabase.from('invoices').select('*').eq('load_id', load.id).neq('status', 'Void'), [load.id])
+  const [open, setOpen] = useState<Invoice | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const inv = rows[0]
+  const editable = canEdit(load.dispatcher_id) && !readOnly
+  async function create() {
+    setErr(null)
+    const { data, error } = await supabase.rpc('create_invoice', { p_load: load.id })
+    if (error) return setErr(errorMessage(error))
+    setOpen(data as Invoice)
+  }
+  if (!inv && !editable) return null
+  return (
+    <>
+      {inv ? (
+        <button className="small" onClick={() => setOpen(inv)}>
+          Invoice {inv.number}
+        </button>
+      ) : (
+        <button className="small" onClick={() => void create()}>
+          Create invoice
+        </button>
+      )}
+      {err && <span className="error small-text">{err}</span>}
+      {open && <InvoiceEditor invoice={open} load={load} onClose={() => setOpen(null)} onReplace={setOpen} />}
+    </>
+  )
+}
+
+/* ---------------- Editor ---------------- */
+function InvoiceEditor({
+  invoice,
+  load,
+  onClose,
+  onReplace,
+}: {
+  invoice: Invoice
+  load: Load
+  onClose: () => void
+  onReplace: (i: Invoice) => void
+}) {
+  const { canEdit, readOnly } = useOffice()
+  const { org } = useAuth()
+  const settings = useInvoiceSettings()
+  const { rows: fresh } = useLive<Invoice>(['invoices'], () => supabase.from('invoices').select('*').eq('id', invoice.id), [invoice.id])
+  const inv = fresh[0] ?? invoice
+  const { rows: requests } = useLive<DriverRequest>(['requests'], () =>
+    supabase.from('requests').select('*').eq('load_id', load.id), [load.id])
+  const { rows: docs } = useLive<LoadDoc>(['load_docs'], () => supabase.from('load_docs').select('*').eq('load_id', load.id), [load.id])
+  const draft = inv.status === 'Draft'
+  const editable = draft && canEdit(load.dispatcher_id) && !readOnly
+  const canAct = canEdit(load.dispatcher_id) && !readOnly
+
+  const [billName, setBillName] = useState(inv.bill_to_name ?? '')
+  const [billEmail, setBillEmail] = useState(inv.bill_to_email ?? '')
+  const [billAddr, setBillAddr] = useState(inv.bill_to_address ?? '')
+  const [issue, setIssue] = useState(inv.issue_date)
+  const [due, setDue] = useState(inv.due_date)
+  const [lines, setLines] = useState<{ description: string; amount: string }[]>(
+    inv.lines.map((l) => ({ description: l.description, amount: l.amount ? String(l.amount) : '' })),
+  )
+  const [notes, setNotes] = useState(inv.notes ?? '')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const [msg, setMsg] = useState<string | null>(null)
+  const [emailing, setEmailing] = useState<{ docIds: string[] } | null>(null)
+
+  useEffect(() => {
+    if (!draft) {
+      setLines(inv.lines.map((l) => ({ description: l.description, amount: String(l.amount) })))
+      setNotes(inv.notes ?? '')
+    }
+  }, [draft, inv])
+
+  const parsed: InvoiceLine[] = lines
+    .filter((l) => l.description.trim() || l.amount.trim())
+    .map((l) => ({ description: l.description.trim() || 'Charge', amount: Math.round(Number(l.amount || 0) * 100) / 100 }))
+  const badAmount = lines.some((l) => l.amount.trim() !== '' && !Number.isFinite(Number(l.amount)))
+  const total = parsed.reduce((a, l) => a + l.amount, 0)
+
+  async function save(quiet = false): Promise<boolean> {
+    if (!editable) return true
+    if (badAmount) {
+      setErr('Amounts must be numbers, like 1850 or 75.50.')
+      return false
+    }
+    setErr(null)
+    const { error } = await supabase
+      .from('invoices')
+      .update({
+        bill_to_name: billName.trim() || null,
+        bill_to_email: billEmail.trim() || null,
+        bill_to_address: billAddr.trim() || null,
+        issue_date: issue,
+        due_date: due,
+        lines: parsed,
+        notes: notes.trim() || null,
+      })
+      .eq('id', inv.id)
+    if (error) {
+      setErr(errorMessage(error))
+      return false
+    }
+    if (!quiet) setMsg('Draft saved.')
+    return true
+  }
+
+  async function setStatus(status: InvoiceStatus) {
+    setErr(null)
+    const { error } = await supabase.from('invoices').update({ status }).eq('id', inv.id)
+    if (error) setErr(errorMessage(error))
+  }
+
+  async function pdfBlob(asOf: Invoice = inv) {
+    const current: Invoice = draft ? { ...asOf, bill_to_name: billName, bill_to_email: billEmail, bill_to_address: billAddr, issue_date: issue, due_date: due, lines: parsed, total, notes } : asOf
+    return invoicePdf(current, load, settings, org?.name ?? '')
+  }
+
+  async function download() {
+    setBusy(true)
+    try {
+      saveBlob(await pdfBlob(), `Invoice ${inv.number}.pdf`)
+    } catch (e) {
+      setErr(errorMessage(e))
+    }
+    setBusy(false)
+  }
+
+  async function startEmail() {
+    if (total <= 0) return setErr('Add the amounts before emailing.')
+    setBusy(true)
+    setErr(null)
+    try {
+      if (!(await save(true))) throw new Error('Could not save the draft.')
+      const blob = await pdfBlob()
+      const doc = await uploadLoadDoc(load.org_id, load.id, 'Invoice', blob, `Invoice ${inv.number}.pdf`)
+      const paperwork = docs.filter((d) => d.doc_type === 'RC' || d.doc_type === 'BOL' || d.doc_type === 'POD').map((d) => d.id)
+      setEmailing({ docIds: [doc.id, ...paperwork] })
+    } catch (e) {
+      setErr(errorMessage(e))
+    }
+    setBusy(false)
+  }
+
+  async function voidIt() {
+    if (!confirm(`Void invoice ${inv.number}? It stays on record but can't be used. You can then create a new invoice for this load.`)) return
+    await setStatus('Void')
+  }
+
+  async function reissue() {
+    const { data, error } = await supabase.rpc('create_invoice', { p_load: load.id })
+    if (error) return setErr(errorMessage(error))
+    onReplace(data as Invoice)
+  }
+
+  const set = (i: number, k: 'description' | 'amount', v: string) =>
+    setLines((xs) => xs.map((x, j) => (j === i ? { ...x, [k]: v } : x)))
+
+  if (emailing) {
+    return (
+      <Modal title={`Email invoice ${inv.number}`} onClose={() => setEmailing(null)} wide>
+        <EmailComposer
+          load={{ ...load, broker_email: billEmail || load.broker_email }}
+          thread={[]}
+          preset={{
+            subject: `Invoice ${inv.number} for load ${load.load_no}${load.ref ? ` (ref ${load.ref})` : ''}`,
+            body: `Hello,\n\nPlease find attached invoice ${inv.number} for ${money(total)}, due ${fmtDay(due)}, along with the load paperwork.\n\nThank you,\n${settings.company_name || org?.name || ''}`,
+            docIds: emailing.docIds,
+          }}
+          onDone={async () => {
+            if (inv.status === 'Draft') await setStatus('Sent')
+            setEmailing(null)
+            setMsg('Invoice emailed and marked sent.')
+          }}
+        />
+      </Modal>
+    )
+  }
+
+  return (
+    <Modal title={`Invoice ${inv.number}`} onClose={onClose} wide>
+      <div className="stack">
+        <div className="row between">
+          <div className="row">
+            <InvoicePill inv={inv} />
+            <span className="muted small-text">
+              Load {load.load_no}
+              {load.ref ? ` · ref ${load.ref}` : ''}
+              {inv.sent_at ? ` · sent ${new Date(inv.sent_at).toLocaleDateString()}` : ''}
+              {inv.paid_at ? ` · paid ${new Date(inv.paid_at).toLocaleDateString()}` : ''}
+            </span>
+          </div>
+          <b style={{ fontSize: 20 }}>{money(draft ? total : Number(inv.total))}</b>
+        </div>
+
+        {!draft && inv.status !== 'Void' && (
+          <p className="note">This invoice was sent, so it's locked. To change it, void it and create a new one.</p>
+        )}
+
+        <div className="grid2">
+          <label>
+            Bill to
+            <input disabled={!editable} maxLength={120} value={billName} onChange={(e) => setBillName(e.target.value)} />
+          </label>
+          <label>
+            Billing email
+            <input disabled={!editable} type="email" maxLength={120} value={billEmail} onChange={(e) => setBillEmail(e.target.value)} />
+          </label>
+          <label>
+            Billing address (optional)
+            <textarea disabled={!editable} rows={2} maxLength={300} value={billAddr} onChange={(e) => setBillAddr(e.target.value)} />
+          </label>
+          <div className="grid2">
+            <label>
+              Invoice date
+              <input disabled={!editable} type="date" required value={issue} onChange={(e) => setIssue(e.target.value)} />
+            </label>
+            <label>
+              Due date
+              <input disabled={!editable} type="date" required value={due} onChange={(e) => setDue(e.target.value)} />
+            </label>
+          </div>
+        </div>
+
+        <div className="card table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Description</th>
+                <th style={{ width: 160, textAlign: 'right' }}>Amount ($)</th>
+                {editable && <th style={{ width: 40 }}></th>}
+              </tr>
+            </thead>
+            <tbody>
+              {lines.map((l, i) => (
+                <tr key={i}>
+                  <td>
+                    {editable ? (
+                      <input aria-label={`Line ${i + 1} description`} maxLength={200} value={l.description} onChange={(e) => set(i, 'description', e.target.value)} />
+                    ) : (
+                      l.description
+                    )}
+                  </td>
+                  <td style={{ textAlign: 'right' }}>
+                    {editable ? (
+                      <input
+                        aria-label={`Line ${i + 1} amount`}
+                        inputMode="decimal"
+                        style={{ textAlign: 'right' }}
+                        value={l.amount}
+                        placeholder="0.00"
+                        onChange={(e) => set(i, 'amount', e.target.value.replace(/[$,\s]/g, ''))}
+                      />
+                    ) : (
+                      money(Number(l.amount))
+                    )}
+                  </td>
+                  {editable && (
+                    <td>
+                      <button type="button" className="small ghost danger" aria-label="Remove line" onClick={() => setLines((xs) => xs.filter((_, j) => j !== i))}>
+                        ×
+                      </button>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {editable && (
+          <div className="row">
+            <span className="muted small-text">Add line:</span>
+            {QUICK_LINES.map((q) => (
+              <button key={q} type="button" className="small" onClick={() => setLines((xs) => [...xs, { description: q, amount: '' }])}>
+                + {q}
+              </button>
+            ))}
+          </div>
+        )}
+        {editable && requests.length > 0 && (
+          <p className="muted small-text">
+            Driver requests on this load: {requests.map((r) => `${r.type}${r.note ? ` (${r.note})` : ''}`).join(', ')}
+          </p>
+        )}
+        <label>
+          Notes on the invoice
+          <textarea disabled={!editable} rows={2} maxLength={1000} value={notes} onChange={(e) => setNotes(e.target.value)} />
+        </label>
+
+        {err && <p className="error">{err}</p>}
+        {msg && <p className="notice">{msg}</p>}
+
+        <div className="actions" style={{ flexWrap: 'wrap' }}>
+          <button type="button" className="ghost" onClick={() => void download()} disabled={busy}>
+            Download PDF
+          </button>
+          {editable && (
+            <button type="button" className="ghost" onClick={() => void save()} disabled={busy}>
+              Save draft
+            </button>
+          )}
+          {canAct && inv.status === 'Draft' && (
+            <button
+              type="button"
+              className="ghost"
+              disabled={busy}
+              onClick={async () => {
+                if ((await save(true)) && confirm('Mark as sent without emailing? It will be locked.')) await setStatus('Sent')
+              }}
+            >
+              Mark sent
+            </button>
+          )}
+          {canAct && (inv.status === 'Draft' || inv.status === 'Sent') && (
+            <button type="button" className="primary" onClick={() => void startEmail()} disabled={busy}>
+              {busy ? 'Preparing…' : inv.status === 'Sent' ? 'Email again' : 'Email invoice'}
+            </button>
+          )}
+          {canAct && inv.status === 'Sent' && (
+            <button type="button" className="primary" onClick={() => void setStatus('Paid')}>
+              Mark paid
+            </button>
+          )}
+          {canAct && inv.status === 'Paid' && (
+            <button type="button" className="ghost" onClick={() => void setStatus('Sent')}>
+              Undo paid
+            </button>
+          )}
+          {canAct && inv.status !== 'Void' && (
+            <button type="button" className="ghost danger" onClick={() => void voidIt()}>
+              Void
+            </button>
+          )}
+          {canAct && inv.status === 'Void' && (
+            <button type="button" className="primary" onClick={() => void reissue()}>
+              Create new invoice for this load
+            </button>
+          )}
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+/* ---------------- Settings card (owner edits, everyone in the office sees) ---------------- */
+export function InvoiceSettingsCard() {
+  const { isOwner, me } = useOffice()
+  const { org } = useAuth()
+  const s = useInvoiceSettings()
+  const [f, setF] = useState(s)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<string | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  useEffect(() => setF(s), [JSON.stringify(s)]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const txt = (k: keyof typeof f) => ({
+    value: (f[k] as string | null) ?? '',
+    disabled: !isOwner,
+    onChange: (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value })),
+  })
+
+  async function pickLogo(file: File | undefined) {
+    if (!file) return
+    setErr(null)
+    try {
+      const url = await shrinkImage(file)
+      setF((x) => ({ ...x, logo: url }))
+    } catch {
+      setErr('That image could not be read. Use a PNG or JPG.')
+    }
+  }
+
+  async function save(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setErr(null)
+    setMsg(null)
+    const clean = (v: string | null) => (v && v.trim() ? v.trim() : null)
+    const row = {
+      org_id: me.org_id,
+      company_name: clean(f.company_name),
+      address: clean(f.address),
+      phone: clean(f.phone),
+      email: clean(f.email),
+      mc_dot: clean(f.mc_dot),
+      logo: f.logo,
+      terms_days: Number(f.terms_days),
+      prefix: f.prefix.trim(),
+      next_number: Number(f.next_number),
+      remit_to: clean(f.remit_to),
+      notes: clean(f.notes),
+      updated_at: new Date().toISOString(),
+    }
+    const { error } = await supabase.from('invoice_settings').upsert(row)
+    setBusy(false)
+    if (error) return setErr(errorMessage(error))
+    setMsg('Invoice settings saved.')
+  }
+
+  return (
+    <form className="card pad stack" onSubmit={save}>
+      <h2>Invoice settings</h2>
+      <p className="muted small-text">
+        Your company details on every invoice. RoadHand fills in defaults until you change them.
+        {!isOwner && ' Only the owner can change these.'}
+      </p>
+      <div className="grid2">
+        <label>
+          Company name on invoices
+          <input maxLength={120} placeholder={org?.name} {...txt('company_name')} />
+        </label>
+        <label>
+          MC / DOT numbers
+          <input maxLength={60} placeholder="MC 123456 · USDOT 7654321" {...txt('mc_dot')} />
+        </label>
+        <label>
+          Address
+          <textarea rows={2} maxLength={300} placeholder={'123 Main St\nDallas, TX 75201'} {...txt('address')} />
+        </label>
+        <div className="stack">
+          <label>
+            Phone
+            <input maxLength={40} {...txt('phone')} />
+          </label>
+          <label>
+            Billing email
+            <input type="email" maxLength={120} {...txt('email')} />
+          </label>
+        </div>
+        <label>
+          Payment terms (days)
+          <input type="number" min={0} max={180} required value={f.terms_days} disabled={!isOwner} onChange={(e) => setF((x) => ({ ...x, terms_days: Number(e.target.value) }))} />
+          <small className="muted">30 means Net 30. Use 0 for due on receipt.</small>
+        </label>
+        <div className="grid2">
+          <label>
+            Number prefix
+            <input maxLength={12} pattern="[^\s/\\]*" value={f.prefix} disabled={!isOwner} onChange={(e) => setF((x) => ({ ...x, prefix: e.target.value }))} />
+          </label>
+          <label>
+            Next number
+            <input type="number" min={1} required value={f.next_number} disabled={!isOwner} onChange={(e) => setF((x) => ({ ...x, next_number: Number(e.target.value) }))} />
+          </label>
+          <small className="muted" style={{ gridColumn: '1 / -1' }}>
+            Next invoice: <b>{f.prefix}{f.next_number}</b>. Numbers never repeat.
+          </small>
+        </div>
+        <label>
+          Remit payment to (optional)
+          <textarea rows={2} maxLength={500} placeholder="Bank or factoring company details" {...txt('remit_to')} />
+        </label>
+        <label>
+          Default note on invoices
+          <textarea rows={2} maxLength={1000} {...txt('notes')} />
+        </label>
+      </div>
+      <div className="row">
+        {f.logo ? <img src={f.logo} alt="Logo" style={{ maxHeight: 48, maxWidth: 160 }} /> : <span className="muted small-text">No logo</span>}
+        {isOwner && (
+          <>
+            <label style={{ cursor: 'pointer' }}>
+              <input type="file" accept="image/png,image/jpeg" hidden onChange={(e) => void pickLogo(e.target.files?.[0])} />
+              <span className="pill burg" style={{ fontSize: 12, padding: '5px 12px' }}>
+                {f.logo ? 'Change logo' : 'Upload logo'}
+              </span>
+            </label>
+            {f.logo && (
+              <button type="button" className="small ghost" onClick={() => setF((x) => ({ ...x, logo: null }))}>
+                Remove logo
+              </button>
+            )}
+          </>
+        )}
+      </div>
+      {err && <p className="error">{err}</p>}
+      {msg && <p className="notice">{msg}</p>}
+      {isOwner && (
+        <div className="actions">
+          <button className="primary" disabled={busy}>
+            {busy ? 'Saving…' : 'Save invoice settings'}
+          </button>
+        </div>
+      )}
+    </form>
+  )
+}
+
+/** Resize a logo to at most 480×180 and return it as a PNG data URL (kept small for the database). */
+function shrinkImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    const url = URL.createObjectURL(file)
+    img.onload = () => {
+      const k = Math.min(1, 480 / img.width, 180 / img.height)
+      const c = document.createElement('canvas')
+      c.width = Math.round(img.width * k)
+      c.height = Math.round(img.height * k)
+      c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height)
+      URL.revokeObjectURL(url)
+      const out = c.toDataURL('image/png')
+      if (out.length > 390000) resolve(c.toDataURL('image/jpeg', 0.85))
+      else resolve(out)
+    }
+    img.onerror = () => {
+      URL.revokeObjectURL(url)
+      reject(new Error('bad image'))
+    }
+    img.src = url
+  })
+}

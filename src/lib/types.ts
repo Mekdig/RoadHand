@@ -86,8 +86,9 @@ export interface Driver {
 }
 
 export const DOC_TYPES = ['RC', 'BOL', 'POD', 'Other'] as const
-export type DocType = (typeof DOC_TYPES)[number]
+export type DocType = (typeof DOC_TYPES)[number] | 'Invoice'
 export const DOC_LABEL: Record<DocType, string> = {
+  Invoice: 'Invoice',
   RC: 'Rate confirmation',
   BOL: 'Bill of lading (BOL)',
   POD: 'Proof of delivery (POD)',
@@ -244,6 +245,46 @@ export interface ComplianceItem {
   unit: string
   expires_on: string
   notes: string | null
+  created_by: string | null
+  created_at: string
+}
+
+export interface InvoiceSettings {
+  org_id: string
+  company_name: string | null
+  address: string | null
+  phone: string | null
+  email: string | null
+  mc_dot: string | null
+  logo: string | null
+  terms_days: number
+  prefix: string
+  next_number: number
+  remit_to: string | null
+  notes: string | null
+}
+export interface InvoiceLine {
+  description: string
+  amount: number
+}
+export type InvoiceStatus = 'Draft' | 'Sent' | 'Paid' | 'Void'
+export interface Invoice {
+  id: string
+  org_id: string
+  load_id: string
+  number: string
+  status: InvoiceStatus
+  bill_to_name: string | null
+  bill_to_email: string | null
+  bill_to_address: string | null
+  issue_date: string
+  due_date: string
+  lines: InvoiceLine[]
+  total: number
+  notes: string | null
+  sent_at: string | null
+  paid_at: string | null
+  voided_at: string | null
   created_by: string | null
   created_at: string
 }

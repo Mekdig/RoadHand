@@ -17,6 +17,7 @@ import {
 } from '../lib/types'
 import { Empty, Modal, StatusPill } from '../ui/ui'
 import { useOffice } from './OfficeContext'
+import { LoadInvoiceButton } from './Invoices'
 
 /** Loads visible in the current scope (owner: all; dispatcher: own; view-as: that dispatcher's). */
 export function useScopedLoads() {
@@ -280,11 +281,14 @@ export function LoadDetail({ load, onClose, initialTab = 'details' }: { load: Lo
             {isOwner ? ` · dispatcher ${nameOf(l.dispatcher_id)}` : ''}
           </span>
         </div>
-        {editable && !editing && (
-          <button className="small" onClick={() => setEditing(true)}>
-            Edit load
-          </button>
-        )}
+        <div className="row">
+          <LoadInvoiceButton load={l} />
+          {editable && !editing && (
+            <button className="small" onClick={() => setEditing(true)}>
+              Edit load
+            </button>
+          )}
+        </div>
       </div>
       <div className="tabs">
         {(
