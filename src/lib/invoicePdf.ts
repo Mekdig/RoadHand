@@ -768,7 +768,7 @@ export async function billOfSalePdf(
 
   // Assignment statement and signature
   y = lastY(doc) + 30
-  if (y > H - 170) {
+  if (y > H - 150) {
     doc.addPage()
     stripe()
     y = 60
@@ -779,17 +779,20 @@ export async function billOfSalePdf(
   const statement = `For value received, ${company} sells, assigns and transfers to ${b.factor_name} all of its rights, title and interest in the accounts listed above, totaling ${total}.`
   const st = doc.splitTextToSize(statement, W - 2 * M)
   doc.text(st, M, y)
-  y += st.length * 13 + 44
-  const sw = (W - 2 * M - 40) / 3
-  ;['Authorized signature', 'Name and title', 'Date'].forEach((label, i) => {
-    const x = M + i * (sw + 20)
-    doc.setDrawColor(...INK)
-    doc.setLineWidth(0.6)
-    doc.line(x, y, x + sw, y)
-    doc.setFontSize(8)
-    doc.setTextColor(...MUTED)
-    doc.text(label, x, y + 12)
-  })
+  // Simple sign-off: carrier name, accounting team, date created
+  y += st.length * 13 + 26
+  doc.setDrawColor(...BURG)
+  doc.setLineWidth(1.5)
+  doc.line(M, y, M + 40, y)
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(11)
+  doc.setTextColor(...INK)
+  doc.text(company, M, y + 18)
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(9.5)
+  doc.setTextColor(...MUTED)
+  doc.text('Accounting Team', M, y + 32)
+  doc.text(created, M, y + 46)
 
   const pages = doc.getNumberOfPages()
   for (let i = 1; i <= pages; i++) {
