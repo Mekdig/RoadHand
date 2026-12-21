@@ -1057,3 +1057,210 @@ function drawSettlement(doc: Doc, autoTable: AutoTable, st: Settlement, driverNa
   }
 
 }
+
+/**
+ * Owner statement for a truck driven by a hired driver: the truck's loads at the full rate,
+ * minus the dispatch fee, the driver's pay and the truck's share of expenses = truck net.
+ */
+export async function ownerStatementPdf(
+  st: Settlement,
+  driverName: string,
+  ownerName: string,
+  grossOf: (load_id: string | undefined) => number | null,
+  s: Settings,
+  carrierName: string,
+) {
+  const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
+  const doc = new jsPDF({ unit: 'pt', format: 'letter' })
+  const W = doc.internal.pageSize.getWidth()
+  const H = doc.internal.pageSize.getHeight()
+  const M = 44
+  const INK: [number, number, number] = [34, 34, 38]
+  const MUTED: [number, number, number] = [128, 120, 124]
+  const ROSE: [number, number, number] = [250, 244, 245]
+  const company = s.company_name || carrierName
+  const r2 = (n: number) => Math.round(n * 100) / 100
+  const short = (iso?: string | null) => {
+    if (!iso) return ''
+    const [y, m, d] = iso.slice(0, 10).split('-')
+    return `${m}/${d}/${y}`
+  }
+  const stripe = () => {
+    doc.setFillColor(...BURG)
+    doc.rect(0, 0, 7, H, 'F')
+  }
+  const lastY = () => (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY
+  const R = { halign: 'right' as const }
+  const base = {
+    theme: 'plain' as const,
+    styles: { fontSize: 8.5, cellPadding: { top: 5, bottom: 5, left: 3, right: 3 }, textColor: INK, valign: 'middle' as const },
+    headStyles: { textColor: BURG, fontStyle: 'bold' as const, fontSize: 7 },
+    footStyles: { textColor: INK, fontStyle: 'bold' as const, fontSize: 9 },
+    margin: { left: M, right: M, top: 40, bottom: 56 },
+    willDrawPage: () => stripe(),
+    didDrawCell: (d: { section: string; column: { index: number }; cell: { y: number; height: number } }) => {
+      if (d.section === 'head' && d.column.index === 0) {
+        doc.setDrawColor(...BURG)
+        doc.setLineWidth(1)
+        doc.line(M, d.cell.y + d.cell.height, W - M, d.cell.y + d.cell.height)
+      }
+    },
+  }
+
+  const fee = Number(st.dispatch_fee_pct) || 0
+  const loads = st.lines.filter((l) => l.kind === 'load')
+  const gross = r2(loads.reduce((a, l) => a + (grossOf(l.load_id) ?? 0), 0))
+  const dispatch = r2((gross * fee) / 100)
+  const driverPay = Number(st.gross)
+  const truckExp = st.lines.filter((l) => l.kind === 'deduct' && l.total != null && Number(l.total) - Number(l.amount) > 0)
+  const truckExpTotal = r2(truckExp.reduce((a, l) => a + Number(l.total) - Number(l.amount), 0))
+  const net = r2(gross - dispatch - driverPay - truckExpTotal)
+
+  stripe()
+  let y = 40
+  const lh = logoBox(doc, s, M, y, 110, 42)
+  let cy = lh ? y + lh + 14 : y + 10
+  doc.setTextColor(...INK)
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(14)
+  doc.text(company, M, cy)
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(8.5)
+  doc.setTextColor(...MUTED)
+  cy += 13
+  for (const l of [...(s.address ?? '').split('\n'), s.phone, s.email, s.mc_dot].filter(Boolean) as string[]) {
+    doc.text(l, M, cy)
+    cy += 11
+  }
+  doc.setTextColor(...INK)
+  doc.setFontSize(22)
+  doc.text('Owner Statement', W - M, 66, { align: 'right' })
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(11)
+  doc.setTextColor(...BURG)
+  doc.text(`No. ${st.number}`, W - M, 86, { align: 'right' })
+
+  y = Math.max(cy, 110) + 12
+  doc.setFillColor(...ROSE)
+  doc.roundedRect(M, y, W - 2 * M, 58, 10, 10, 'F')
+  const cols: [string, string, number][] = [
+    ['TRUCK OWNER', ownerName || '—', 0.24],
+    ['TRUCK', st.truck || '—', 0.11],
+    ['DRIVER', driverName, 0.2],
+    ['PERIOD', `${short(st.period_start)} - ${short(st.period_end)}`, 0.25],
+    ['TRUCK NET', money(net), 0.2],
+  ]
+  let x = M + 14
+  cols.forEach(([k, v, f], i) => {
+    const w = f * (W - 2 * M - 28)
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(7.5)
+    doc.setTextColor(...MUTED)
+    doc.text(k, x, y + 21)
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(i === 4 ? 13 : 10)
+    if (i === 4) doc.setTextColor(...BURG)
+    else doc.setTextColor(...INK)
+    doc.text(doc.splitTextToSize(v, w - 6)[0], x, y + 40)
+    x += w
+  })
+  y += 76
+
+  autoTable(doc, {
+    ...base,
+    startY: y,
+    head: [['LOAD #', 'PICKUP', 'DELIVERY', { content: 'RATE', styles: R }, { content: `DISPATCH (${fee}%)`, styles: R }, { content: 'AFTER DISPATCH', styles: R }]],
+    body: loads.map((l) => {
+      const sp = l.description.indexOf(' ')
+      const no = sp > 0 ? l.description.slice(0, sp) : l.description
+      const [from, to] = (sp > 0 ? l.description.slice(sp + 1) : '').split(/\s*→\s*/)
+      const g = grossOf(l.load_id) ?? 0
+      return [
+        no,
+        [short(l.pickup_date), from ?? ''].filter(Boolean).join('\n'),
+        [short(l.delivery_date), to ?? ''].filter(Boolean).join('\n'),
+        money(g),
+        fee ? '-' + money(r2((g * fee) / 100)) : '',
+        money(r2(g - (g * fee) / 100)),
+      ]
+    }),
+    foot: [[
+      { content: `${loads.length} load${loads.length === 1 ? '' : 's'}`, colSpan: 3 },
+      { content: money(gross), styles: R },
+      { content: fee ? '-' + money(dispatch) : '', styles: R },
+      { content: money(r2(gross - dispatch)), styles: R },
+    ]],
+    columnStyles: { 3: R, 4: R, 5: R },
+  })
+  y = lastY() + 16
+
+  const pay = st.lines.filter((l) => l.kind !== 'deduct')
+  const loadPay = r2(loads.reduce((a, l) => a + Number(l.amount), 0))
+  autoTable(doc, {
+    ...base,
+    startY: y,
+    head: [['DRIVER PAY', { content: 'AMOUNT', styles: R }]],
+    body: [
+      [`Load pay (${driverName}${st.pay_type === 'percent' ? `, ${Number(st.pay_rate)}%` : ''})`, '-' + money(loadPay)],
+      ...pay.filter((l) => l.kind === 'add').map((l) => [`${l.description}${l.nontaxable ? ' (reimbursement)' : ''}`, '-' + money(Number(l.amount))]),
+    ],
+    foot: [[{ content: 'Total driver pay', styles: R }, { content: '-' + money(driverPay), styles: R }]],
+    columnStyles: { 1: { halign: 'right', cellWidth: 90 } },
+  })
+  y = lastY() + 16
+
+  if (truckExp.length) {
+    autoTable(doc, {
+      ...base,
+      startY: y,
+      head: [['TRUCK EXPENSES', 'DATE', { content: 'EXPENSE', styles: R }, { content: 'TRUCK SHARE', styles: R }, { content: 'TRUCK PAYS', styles: R }]],
+      body: truckExp.map((l) => [
+        l.description,
+        short(l.date),
+        money(Number(l.total)),
+        `${r2(100 - Number(l.share ?? 100))}%`,
+        '-' + money(r2(Number(l.total) - Number(l.amount))),
+      ]),
+      foot: [[{ content: 'Total truck expenses', colSpan: 4, styles: R }, { content: '-' + money(truckExpTotal), styles: R }]],
+      columnStyles: { 2: R, 3: R, 4: { halign: 'right', cellWidth: 90 } },
+    })
+    y = lastY() + 16
+  }
+
+  const rows: [string, string, boolean][] = [
+    ['Gross revenue', money(gross), false],
+    [`Dispatch fee (${fee}%)`, fee ? '-' + money(dispatch) : money(0), false],
+    ['Driver pay', '-' + money(driverPay), false],
+    ['Truck expenses', truckExpTotal ? '-' + money(truckExpTotal) : money(0), false],
+    [`Truck net${st.truck ? ` (truck ${st.truck})` : ''}`, money(net), true],
+  ]
+  const boxH = rows.length * 20 + 16
+  if (y + boxH > H - 60) {
+    doc.addPage()
+    stripe()
+    y = 50
+  }
+  const bw = 270
+  doc.setFillColor(...ROSE)
+  doc.roundedRect(W - M - bw, y + 8, bw, boxH, 8, 8, 'F')
+  rows.forEach(([k, v, strong], i) => {
+    const ry = y + 30 + i * 20
+    doc.setFont('helvetica', strong ? 'bold' : 'normal')
+    doc.setFontSize(strong ? 10.5 : 9)
+    doc.setTextColor(...(strong ? INK : MUTED))
+    doc.text(k, W - M - bw + 12, ry)
+    doc.setTextColor(...(strong ? BURG : INK))
+    doc.setFont('helvetica', 'bold')
+    doc.text(v, W - M - 12, ry, { align: 'right' })
+  })
+
+  const pages = doc.getNumberOfPages()
+  for (let i = 1; i <= pages; i++) {
+    doc.setPage(i)
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(8)
+    doc.setTextColor(...MUTED)
+    doc.text(`${company}  ·  Owner statement ${st.number}${pages > 1 ? `  ·  Page ${i} of ${pages}` : ''}`, W / 2, H - 30, { align: 'center' })
+  }
+  return doc.output('blob')
+}

@@ -349,6 +349,9 @@ export interface DriverPay {
   recurring: { description: string; amount: number; auto?: boolean; share?: number }[]
   /** Owner-operator: paid as the truck (truck net pay) */
   owner_operator: boolean
+  /** Hired driver on someone else's truck: that owner gets an owner statement */
+  truck_owner_name?: string | null
+  truck_owner_email?: string | null
   /** Per-mile pay also covers deadhead miles (no longer used) */
   pay_deadhead: boolean
   /** Dispatch fee taken off the load rate before percent pay */
@@ -406,6 +409,8 @@ export interface Settlement {
   run_id: string | null
   emailed_at?: string | null
   emailed_to?: string | null
+  owner_emailed_at?: string | null
+  owner_emailed_to?: string | null
   lines: SettlementLine[]
   gross: number
   deductions: number

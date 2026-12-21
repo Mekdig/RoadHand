@@ -1,5 +1,6 @@
-// RoadHand: email a driver their settlement (pay statement PDF) through Resend.
-// The recipient is always the email on the driver's profile, never one typed in the browser.
+// RoadHand: email a driver their settlement (pay statement PDF), or the truck owner their owner statement,
+// through Resend. The recipient is always the saved email (driver profile, or truck owner in the driver's
+// pay setup), never one typed in the browser.
 // Every check runs as the signed-in user, so database rules (RLS) decide what they may read.
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
@@ -32,7 +33,7 @@ Deno.serve(async (req) => {
   const { data: userData, error: userErr } = await db.auth.getUser(auth.slice(7))
   if (userErr || !userData.user) return json(401, { error: 'Please sign in again.' })
 
-  let input: { settlement_id?: string; pdf_base64?: string; message?: string; request_id?: string }
+  let input: { settlement_id?: string; pdf_base64?: string; message?: string; request_id?: string; to_owner?: boolean }
   try { input = await req.json() } catch { return json(400, { error: 'Bad request' }) }
   const pdf = input.pdf_base64 ?? ''
   const message = (input.message ?? '').slice(0, 5000)
@@ -44,15 +45,24 @@ Deno.serve(async (req) => {
 
   const { data: st } = await db
     .from('settlements')
-    .select('id, org_id, driver_id, number, status, period_start, period_end, net')
+    .select('id, org_id, driver_id, number, status, period_start, period_end, net, truck')
     .eq('id', input.settlement_id)
     .maybeSingle()
   if (!st) return json(404, { error: 'Settlement not found' })
   if (st.status !== 'Issued' && st.status !== 'Paid') return json(400, { error: 'Issue the settlement before emailing it.' })
 
   const { data: driver } = await db.from('drivers').select('name, email').eq('id', st.driver_id).maybeSingle()
-  const to = (driver?.email ?? '').trim().toLowerCase()
-  if (!EMAIL.test(to)) return json(400, { error: `Add an email for ${driver?.name ?? 'this driver'} on the Drivers page first.` })
+  const toOwner = input.to_owner === true
+  let to = (driver?.email ?? '').trim().toLowerCase()
+  let ownerName = ''
+  if (toOwner) {
+    const { data: pay } = await db.from('driver_pay').select('truck_owner_name, truck_owner_email').eq('driver_id', st.driver_id).maybeSingle()
+    to = (pay?.truck_owner_email ?? '').trim().toLowerCase()
+    ownerName = pay?.truck_owner_name ?? ''
+    if (!EMAIL.test(to)) return json(400, { error: `Add the truck owner's email in ${driver?.name ?? 'the driver'}'s pay setup first.` })
+  } else if (!EMAIL.test(to)) {
+    return json(400, { error: `Add an email for ${driver?.name ?? 'this driver'} on the Drivers page first.` })
+  }
 
   const [{ data: settings }, { data: org }] = await Promise.all([
     db.from('org_settings').select('inbox_email').eq('org_id', st.org_id).maybeSingle(),
@@ -70,12 +80,17 @@ Deno.serve(async (req) => {
   }
   const period = `${day(st.period_start)} – ${day(st.period_end)}`
   const money = (n: number) => Number(n).toLocaleString('en-US', { style: 'currency', currency: 'USD' })
-  const subject = `Your settlement ${st.number} · ${period}`
-  const text =
-    `Hello ${clean(driver?.name ?? '', 80)},\n\n` +
-    `Your settlement ${st.number} for ${period} is attached. Net pay: ${money(st.net)}.\n` +
-    (message.trim() ? `\n${message.trim()}\n` : '') +
-    `\nYou can also see it in the RoadHand driver app under Pay.\n\nThank you,\n${fromName} Accounting`
+  const truck = st.truck ? ` · truck ${clean(st.truck, 40)}` : ''
+  const subject = toOwner ? `Owner statement ${st.number}${truck} · ${period}` : `Your settlement ${st.number} · ${period}`
+  const text = toOwner
+    ? `Hello ${clean(ownerName, 80)},\n\n` +
+      `Your owner statement${truck} for ${period} (driver ${clean(driver?.name ?? '', 80)}) is attached.\n` +
+      (message.trim() ? `\n${message.trim()}\n` : '') +
+      `\nThank you,\n${fromName} Accounting`
+    : `Hello ${clean(driver?.name ?? '', 80)},\n\n` +
+      `Your settlement ${st.number} for ${period} is attached. Net pay: ${money(st.net)}.\n` +
+      (message.trim() ? `\n${message.trim()}\n` : '') +
+      `\nYou can also see it in the RoadHand driver app under Pay.\n\nThank you,\n${fromName} Accounting`
 
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
@@ -91,7 +106,7 @@ Deno.serve(async (req) => {
       reply_to: inbox,
       subject,
       text,
-      attachments: [{ filename: `Settlement ${clean(st.number, 30)}.pdf`, content: pdf }],
+      attachments: [{ filename: `${toOwner ? 'Owner statement' : 'Settlement'} ${clean(st.number, 30)}.pdf`, content: pdf }],
     }),
   })
   const out = await res.json().catch(() => ({}))
@@ -100,7 +115,12 @@ Deno.serve(async (req) => {
     return json(502, { error: `Email was not sent: ${msg}` })
   }
 
-  await db.from('settlements').update({ emailed_at: new Date().toISOString(), emailed_to: to }).eq('id', st.id)
-  await db.from('audit_log').insert({ org_id: st.org_id, actor: userData.user.id, action: `Emailed settlement ${st.number} to ${to}` })
+  const now = new Date().toISOString()
+  await db.from('settlements').update(toOwner ? { owner_emailed_at: now, owner_emailed_to: to } : { emailed_at: now, emailed_to: to }).eq('id', st.id)
+  await db.from('audit_log').insert({
+    org_id: st.org_id,
+    actor: userData.user.id,
+    action: `Emailed ${toOwner ? 'owner statement' : 'settlement'} ${st.number} to ${to}`,
+  })
   return json(200, { ok: true, to })
 })

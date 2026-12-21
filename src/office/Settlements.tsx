@@ -3,7 +3,7 @@ import { useAuth } from '../auth/AuthProvider'
 import { errorMessage, supabase } from '../lib/supabase'
 import { useLive } from '../lib/useLive'
 import { addDays, isoDate } from '../lib/format'
-import { cityState, money, saveBlob, settlementPdf, settlementsPdf } from '../lib/invoicePdf'
+import { cityState, money, ownerStatementPdf, saveBlob, settlementPdf, settlementsPdf } from '../lib/invoicePdf'
 import {
   PAY_TYPES,
   type Driver,
@@ -115,12 +115,12 @@ function useSettlementPdf() {
 }
 
 /** Email a settlement PDF to the driver (the address on their driver profile). Returns an error message or null. */
-async function emailSettlement(blob: Blob, s: Settlement): Promise<string | null> {
+async function emailSettlement(blob: Blob, s: Settlement, toOwner = false): Promise<string | null> {
   const bytes = new Uint8Array(await blob.arrayBuffer())
   let bin = ''
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
   const { error } = await supabase.functions.invoke('send-settlement', {
-    body: { settlement_id: s.id, pdf_base64: btoa(bin), request_id: `${s.id}-${s.status}-${Date.now()}` },
+    body: { settlement_id: s.id, pdf_base64: btoa(bin), to_owner: toOwner, request_id: `${s.id}-${toOwner ? 'owner' : 'driver'}-${Date.now()}` },
   })
   if (!error) return null
   const ctx = (error as { context?: Response }).context
@@ -136,6 +136,20 @@ function useEmailSettlement() {
   const { org } = useAuth()
   return async (s: Settlement, driverName: string, ytd: number) =>
     emailSettlement(await settlementPdf(s, driverName, settings, org?.name ?? '', ytd), s)
+}
+
+/** Owner statement PDF (download or email to the truck owner) */
+function useOwnerStatement() {
+  const settings = useInvoiceSettings()
+  const { org } = useAuth()
+  const pdf = (s: Settlement, driverName: string, ownerName: string, grossOf: (id: string | undefined) => number | null) =>
+    ownerStatementPdf(s, driverName, ownerName, grossOf, settings, org?.name ?? '')
+  return {
+    download: async (s: Settlement, driverName: string, ownerName: string, grossOf: (id: string | undefined) => number | null) =>
+      saveBlob(await pdf(s, driverName, ownerName, grossOf), `Owner statement ${s.number}${s.truck ? ` truck ${s.truck}` : ''}.pdf`),
+    email: async (s: Settlement, driverName: string, ownerName: string, grossOf: (id: string | undefined) => number | null) =>
+      emailSettlement(await pdf(s, driverName, ownerName, grossOf), s, true),
+  }
 }
 
 type Filter = 'Open' | 'Paid' | 'Void' | 'All'
@@ -555,7 +569,9 @@ function SettlementEditor({
   const { readOnly, drivers } = useOffice()
   const makePdf = useSettlementPdf()
   const sendMail = useEmailSettlement()
+  const owner = useOwnerStatement()
   const driverEmail = drivers.find((d) => d.id === s.driver_id)?.email
+  const hasOwner = !pay?.owner_operator && !!(pay?.truck_owner_name || pay?.truck_owner_email)
   const editable = s.status === 'Draft' && !readOnly
   const [lines, setLines] = useState<SettlementLine[]>(s.lines)
   const [notes, setNotes] = useState(s.notes ?? '')
@@ -787,6 +803,7 @@ function SettlementEditor({
               {s.paid_at ? ` · paid ${new Date(s.paid_at).toLocaleDateString()}` : ''}
               {s.pay_due && s.status !== 'Paid' ? ` · pay by ${fmtDay(s.pay_due)}` : ''}
               {s.emailed_at ? ` · emailed ${new Date(s.emailed_at).toLocaleDateString()}` : ''}
+              {s.owner_emailed_at ? ` · owner statement emailed ${new Date(s.owner_emailed_at).toLocaleDateString()}` : ''}
             </span>
           </div>
           {editable ? (
@@ -1064,7 +1081,38 @@ function SettlementEditor({
                 else setMsg(`Emailed to ${driverEmail}.`)
               }}
             >
-              {s.emailed_at ? 'Email again' : 'Email driver'}
+              {s.emailed_at ? 'Email driver again' : 'Email driver'}
+            </button>
+          )}
+          {hasOwner && s.status !== 'Void' && (
+            <button
+              className="ghost"
+              disabled={dirty}
+              title={`Owner statement for ${pay?.truck_owner_name || 'the truck owner'}`}
+              onClick={() => void owner.download(s, driverName, pay?.truck_owner_name ?? '', (id) => rateOf({ kind: 'load', load_id: id, description: '', amount: 0, rate: s.lines.find((x) => x.load_id === id)?.rate })).catch((e) => setErr(errorMessage(e)))}
+            >
+              Owner statement PDF
+            </button>
+          )}
+          {!readOnly && hasOwner && (s.status === 'Issued' || s.status === 'Paid') && (
+            <button
+              className="ghost"
+              disabled={busy || dirty}
+              onClick={async () => {
+                if (!pay?.truck_owner_email) return setErr(`Add the truck owner's email in ${driverName}'s pay setup first.`)
+                if (!confirm(`Email the owner statement to ${pay.truck_owner_name || 'the truck owner'} (${pay.truck_owner_email})?`)) return
+                setBusy(true)
+                setErr(null)
+                setMsg(null)
+                const e = await owner.email(s, driverName, pay.truck_owner_name ?? '', (id) =>
+                  rateOf({ kind: 'load', load_id: id, description: '', amount: 0, rate: s.lines.find((x) => x.load_id === id)?.rate }),
+                )
+                setBusy(false)
+                if (e) setErr(e)
+                else setMsg(`Owner statement emailed to ${pay.truck_owner_email}.`)
+              }}
+            >
+              {s.owner_emailed_at ? 'Email truck owner again' : 'Email truck owner'}
             </button>
           )}
           {!readOnly && s.status === 'Draft' && (
@@ -1183,6 +1231,8 @@ export interface PayDraft {
   terms: string
   show_rate: boolean
   owner_operator: boolean
+  owner_name: string
+  owner_email: string
   rec: { description: string; amount: string; auto: boolean; share: string }[]
 }
 
@@ -1196,6 +1246,8 @@ export function payDraftFrom(p?: DriverPay): PayDraft {
     terms: p && p.pay_terms_days ? String(p.pay_terms_days) : '',
     show_rate: p?.show_rate ?? true,
     owner_operator: p?.owner_operator ?? false,
+    owner_name: p?.truck_owner_name ?? '',
+    owner_email: p?.truck_owner_email ?? '',
     rec: (p?.recurring ?? []).map((r) => ({ description: r.description, amount: String(r.amount), auto: r.auto !== false, share: String(r.share ?? 100) })),
   }
 }
@@ -1212,6 +1264,8 @@ export function payRow(d: PayDraft): { error: string } | { row: Omit<DriverPay, 
   if (!Number.isFinite(fee) || fee < 0 || fee > 100) return { error: 'Dispatch fee must be between 0 and 100%.' }
   if (!Number.isFinite(com) || com < 0 || com > 100) return { error: 'Dispatcher commission must be between 0 and 100%.' }
   if (!Number.isInteger(terms) || terms < 0 || terms > 365) return { error: 'Pay terms must be a whole number of days (0–365).' }
+  const ownerEmail = d.owner_operator ? '' : d.owner_email.trim().toLowerCase()
+  if (ownerEmail && !/^[^\s@<>,;"]+@[^\s@<>,;"]+\.[a-z]{2,}$/i.test(ownerEmail)) return { error: 'Enter a valid truck owner email.' }
   const recurring = []
   for (const x of d.rec) {
     if (!x.description.trim() && !x.amount.trim()) continue
@@ -1231,6 +1285,8 @@ export function payRow(d: PayDraft): { error: string } | { row: Omit<DriverPay, 
       show_rate: d.show_rate,
       pay_deadhead: false,
       owner_operator: d.owner_operator,
+      truck_owner_name: d.owner_operator ? null : d.owner_name.trim().slice(0, 120) || null,
+      truck_owner_email: ownerEmail || null,
       recurring,
     },
   }
@@ -1294,6 +1350,18 @@ export function PayFields({ value: d, onChange }: { value: PayDraft; onChange: (
         <input type="checkbox" style={{ width: 'auto' }} checked={d.owner_operator} onChange={(e) => set({ owner_operator: e.target.checked })} />
         Owner-operator (paid as the truck: shows under “Truck net pay”)
       </label>
+      {!d.owner_operator && (
+        <div className="grid2">
+          <label>
+            Truck owner (if it's someone else's truck)
+            <input maxLength={120} placeholder="Leave empty for a company truck" value={d.owner_name} onChange={(e) => set({ owner_name: e.target.value })} />
+          </label>
+          <label>
+            Truck owner email (for owner statements)
+            <input type="email" maxLength={200} value={d.owner_email} onChange={(e) => set({ owner_email: e.target.value })} />
+          </label>
+        </div>
+      )}
       <label className="row" style={{ gap: 8, justifyContent: 'flex-start', textAlign: 'left', flexDirection: 'row' }}>
         <input type="checkbox" style={{ width: 'auto' }} checked={d.show_rate} onChange={(e) => set({ show_rate: e.target.checked })} />
         Show each load's rate on the driver's statement (usual for owner-operators)
@@ -1735,6 +1803,26 @@ function RunView({
     if (failed.length) setErr(`Not sent: ${failed.join('; ')}`)
     setMsg(`Emailed ${withEmail.length - failed.length} of ${withEmail.length}.${noEmail ? ` ${noEmail} skipped (no email).` : ''}`)
   }
+  const owner = useOwnerStatement()
+  async function emailOwners() {
+    const ready = xs.filter((s) => (s.status === 'Issued' || s.status === 'Paid') && !payOf(s.driver_id)?.owner_operator && payOf(s.driver_id)?.truck_owner_email)
+    if (ready.length === 0) return setErr('No hired drivers with a truck owner email in this pay period.')
+    if (!confirm(`Email ${ready.length} owner statement${ready.length === 1 ? '' : 's'} to the truck owners?`)) return
+    setBusy(true)
+    setErr(null)
+    setMsg(null)
+    const failed: string[] = []
+    for (const s of ready) {
+      const p = payOf(s.driver_id)!
+      const e = await owner.email(s, name(s.driver_id), p.truck_owner_name ?? '', (id) =>
+        rateOf({ kind: 'load', load_id: id, description: '', amount: 0, rate: s.lines.find((x) => x.load_id === id)?.rate }),
+      )
+      if (e) failed.push(`${p.truck_owner_name || name(s.driver_id)}: ${e}`)
+    }
+    setBusy(false)
+    if (failed.length) setErr(`Not sent: ${failed.join('; ')}`)
+    setMsg(`Emailed ${ready.length - failed.length} of ${ready.length} owner statements.`)
+  }
   async function markAllPaid() {
     const issued = xs.filter((s) => s.status === 'Issued')
     if (!confirm(`Mark ${issued.length} issued settlement${issued.length === 1 ? '' : 's'} paid?`)) return
@@ -1862,6 +1950,10 @@ function RunView({
                     <div className="small-text">
                       <StlPill s={s} />
                       {s.emailed_at && <span className="muted" title={`Emailed to ${s.emailed_to}`}> ✉ emailed</span>}
+                      {s.owner_emailed_at && <span className="muted" title={`Owner statement emailed to ${s.owner_emailed_to}`}> ✉ owner</span>}
+                    </div>
+                    <div className="muted small-text">
+                      {!payOf(s.driver_id)?.owner_operator && payOf(s.driver_id)?.truck_owner_name ? `Truck owner: ${payOf(s.driver_id)!.truck_owner_name}` : ''}
                     </div>
                   </td>
                   <td>{payOf(s.driver_id)?.owner_operator ? '✓' : ''}</td>
@@ -2037,6 +2129,11 @@ function RunView({
         {!readOnly && posted && (
           <button className="ghost" disabled={busy} onClick={() => void emailAll()}>
             {busy ? 'Working…' : 'Email all to drivers'}
+          </button>
+        )}
+        {!readOnly && posted && xs.some((s) => !payOf(s.driver_id)?.owner_operator && payOf(s.driver_id)?.truck_owner_email) && (
+          <button className="ghost" disabled={busy} onClick={() => void emailOwners()}>
+            Email truck owners
           </button>
         )}
         {!readOnly && xs.some((s) => s.status === 'Issued') && (
