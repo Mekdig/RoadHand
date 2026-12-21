@@ -282,3 +282,9 @@ grant execute on function public.has_access(text) to authenticated;
 grant execute on function public.can_bill(uuid) to authenticated;
 revoke execute on function public.has_access(text) from anon;
 revoke execute on function public.can_bill(uuid) from anon;
+
+-- Signed-out visitors cannot call these helpers
+revoke execute on function public.has_access(text) from public, anon;
+revoke execute on function public.can_bill(uuid) from public, anon;
+grant execute on function public.has_access(text) to authenticated;
+grant execute on function public.can_bill(uuid) to authenticated;
