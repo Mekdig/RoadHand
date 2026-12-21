@@ -262,6 +262,7 @@ export interface InvoiceSettings {
   next_number: number
   remit_to: string | null
   notes: string | null
+  layout: 'classic' | 'modern' | 'simple'
 }
 export interface InvoiceLine {
   description: string

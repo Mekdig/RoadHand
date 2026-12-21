@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { errorMessage, supabase } from '../lib/supabase'
 import { useLive } from '../lib/useLive'
 import { uploadLoadDoc } from '../lib/docs'
-import { DEFAULT_SETTINGS, invoicePdf, money, saveBlob } from '../lib/invoicePdf'
+import { DEFAULT_SETTINGS, LAYOUTS, invoicePdf, money, saveBlob } from '../lib/invoicePdf'
 import type { DriverRequest, Invoice, InvoiceLine, InvoiceSettings, InvoiceStatus, Load, LoadDoc } from '../lib/types'
 import { useAuth } from '../auth/AuthProvider'
 import { Empty, Modal, PageHead } from '../ui/ui'
@@ -548,6 +548,31 @@ export function InvoiceSettingsCard() {
     }
   }
 
+  async function preview() {
+    const d = today()
+    const dueD = new Date()
+    dueD.setDate(dueD.getDate() + Number(f.terms_days || 0))
+    const due = `${dueD.getFullYear()}-${String(dueD.getMonth() + 1).padStart(2, '0')}-${String(dueD.getDate()).padStart(2, '0')}`
+    const sample: Invoice = {
+      id: 'sample', org_id: me.org_id, load_id: 'sample', number: `${f.prefix}${f.next_number}`, status: 'Draft',
+      bill_to_name: 'Sample Broker Logistics', bill_to_email: 'billing@samplebroker.com', bill_to_address: '500 Commerce Ave\nChicago, IL 60601',
+      issue_date: d, due_date: due, total: 1925.5, notes: f.notes, sent_at: null, paid_at: null, voided_at: null, created_by: null, created_at: d,
+      lines: [
+        { description: 'Linehaul', amount: 1850 },
+        { description: 'Detention (2 hrs)', amount: 75.5 },
+      ],
+    }
+    const load = {
+      load_no: 'L-1001', ref: 'RC-88231', origin: '1200 Commerce St, Dallas, TX 75202', dest: '450 Peachtree Rd, Atlanta, GA 30303',
+      pickup_date: d, delivery_date: d,
+    } as Load
+    try {
+      saveBlob(await invoicePdf(sample, load, f, org?.name ?? ''), `Invoice preview (${f.layout}).pdf`)
+    } catch (e) {
+      setErr(errorMessage(e))
+    }
+  }
+
   async function save(e: FormEvent) {
     e.preventDefault()
     setBusy(true)
@@ -567,6 +592,7 @@ export function InvoiceSettingsCard() {
       next_number: Number(f.next_number),
       remit_to: clean(f.remit_to),
       notes: clean(f.notes),
+      layout: f.layout,
       updated_at: new Date().toISOString(),
     }
     const { error } = await supabase.from('invoice_settings').upsert(row)
@@ -631,6 +657,26 @@ export function InvoiceSettingsCard() {
           Default note on invoices
           <textarea rows={2} maxLength={1000} {...txt('notes')} />
         </label>
+      </div>
+      <div className="stack">
+        <b>Invoice layout</b>
+        <div className="row" role="radiogroup" aria-label="Invoice layout">
+          {LAYOUTS.map((l) => (
+            <label key={l.id} className="card pad" style={{ cursor: isOwner ? 'pointer' : 'default', flex: '1 1 180px', borderColor: f.layout === l.id ? 'var(--burg)' : undefined, borderWidth: f.layout === l.id ? 2 : 1 }}>
+              <span className="check">
+                <input type="radio" name="layout" disabled={!isOwner} checked={f.layout === l.id} onChange={() => setF((x) => ({ ...x, layout: l.id }))} />
+                <b>{l.label}</b>
+              </span>
+              <span className="muted small-text">{l.hint}</span>
+            </label>
+          ))}
+        </div>
+        <div>
+          <button type="button" className="small" onClick={() => void preview()}>
+            Preview PDF
+          </button>
+          <span className="muted small-text"> Sample invoice with your details and the chosen layout.</span>
+        </div>
       </div>
       <div className="row">
         {f.logo ? <img src={f.logo} alt="Logo" style={{ maxHeight: 48, maxWidth: 160 }} /> : <span className="muted small-text">No logo</span>}
