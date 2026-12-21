@@ -50,8 +50,8 @@ Deno.serve(async (req) => {
   // The load must be visible to this user, and they must be allowed to edit it
   const { data: load } = await db.from('loads').select('id, org_id, load_no, dispatcher_id').eq('id', input.load_id).maybeSingle()
   if (!load) return json(404, { error: 'Load not found' })
-  const { data: canEdit } = await db.rpc('can_edit_dispatcher', { d: load.dispatcher_id })
-  if (canEdit !== true) return json(403, { error: 'Only the load\'s dispatcher or the owner can email about this load.' })
+  const { data: canSend } = await db.rpc('can_bill', { d: load.dispatcher_id })
+  if (canSend !== true) return json(403, { error: 'Only the load\'s dispatcher, the owner or accounting can email about this load.' })
 
   const [{ data: settings }, { data: org }, { data: me }, { data: owner }] = await Promise.all([
     db.from('org_settings').select('inbox_email').eq('org_id', load.org_id).maybeSingle(),

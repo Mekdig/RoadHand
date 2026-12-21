@@ -8,7 +8,7 @@ import { JoinCarrier } from './screens/JoinCarrier'
 import { captureInviteToken, clearInviteToken } from './lib/invite'
 import { supabase } from './lib/supabase'
 import { useLive } from './lib/useLive'
-import type { Role } from './lib/types'
+import type { Access, Role } from './lib/types'
 import { TasksTab } from './tabs/tasks/TasksTab'
 import { TeamTab } from './tabs/team/TeamTab'
 import { OfficeProvider, useOffice } from './office/OfficeContext'
@@ -36,27 +36,29 @@ interface Page {
   label: string
   group: string
   roles: Role[]
+  /** Also shown to anyone with this access (dispatchers or staff given it) */
+  access?: Access
   render: (go: (id: string) => void) => ReactNode
 }
 
 // Add new pages here. `roles` controls who sees the page.
 const PAGES: Page[] = [
-  { id: 'dashboard', label: 'Dashboard', group: 'Overview', roles: ['owner', 'dispatcher'], render: (go) => <Dashboard go={go} /> },
+  { id: 'dashboard', label: 'Dashboard', group: 'Overview', roles: ['owner', 'dispatcher', 'staff'], render: (go) => <Dashboard go={go} /> },
   { id: 'monitor', label: 'Status monitor', group: 'Overview', roles: ['owner', 'dispatcher'], render: (go) => <StatusMonitor go={go} /> },
-  { id: 'schedule', label: 'Schedule', group: 'Overview', roles: ['owner', 'dispatcher'], render: () => <Schedule /> },
+  { id: 'schedule', label: 'Schedule', group: 'Overview', roles: ['owner', 'dispatcher'], access: 'safety', render: () => <Schedule /> },
   { id: 'tasks', label: 'Tasks', group: 'Overview', roles: ['owner', 'dispatcher'], render: () => <TasksTab /> },
   { id: 'loads', label: 'Load manager', group: 'Loads', roles: ['owner', 'dispatcher'], render: () => <LoadManager /> },
   { id: 'ratecons', label: 'Rate confirmations', group: 'Loads', roles: ['owner', 'dispatcher'], render: () => <RateCons /> },
   { id: 'docs', label: 'Document hub', group: 'Loads', roles: ['owner', 'dispatcher'], render: () => <DocumentHub /> },
   { id: 'requests', label: 'Accessory requests', group: 'Loads', roles: ['owner', 'dispatcher'], render: () => <Requests /> },
   { id: 'inbox', label: 'Broker emails', group: 'Loads', roles: ['owner', 'dispatcher'], render: () => <BrokerInbox /> },
-  { id: 'invoices', label: 'Invoices', group: 'Accounting', roles: ['owner', 'dispatcher'], render: () => <Invoices /> },
-  { id: 'factoring', label: 'Factoring', group: 'Accounting', roles: ['owner', 'dispatcher'], render: () => <Factoring /> },
-  { id: 'collections', label: 'Collections', group: 'Accounting', roles: ['owner', 'dispatcher'], render: () => <Collections /> },
-  { id: 'invoice-settings', label: 'Invoice settings', group: 'Accounting', roles: ['owner', 'dispatcher'], render: () => <AccountingSettings /> },
-  { id: 'drivers', label: 'Drivers', group: 'People', roles: ['owner', 'dispatcher'], render: () => <Drivers /> },
-  { id: 'compliance', label: 'Compliance', group: 'People', roles: ['owner', 'dispatcher'], render: (go) => <Compliance go={go} /> },
-  { id: 'chats', label: 'Chats', group: 'People', roles: ['owner', 'dispatcher'], render: () => <Chats /> },
+  { id: 'invoices', label: 'Invoices', group: 'Accounting', roles: ['owner', 'dispatcher'], access: 'accounting', render: () => <Invoices /> },
+  { id: 'factoring', label: 'Factoring', group: 'Accounting', roles: ['owner', 'dispatcher'], access: 'accounting', render: () => <Factoring /> },
+  { id: 'collections', label: 'Collections', group: 'Accounting', roles: ['owner', 'dispatcher'], access: 'accounting', render: () => <Collections /> },
+  { id: 'invoice-settings', label: 'Invoice settings', group: 'Accounting', roles: ['owner', 'dispatcher'], access: 'accounting', render: () => <AccountingSettings /> },
+  { id: 'drivers', label: 'Drivers', group: 'People', roles: ['owner', 'dispatcher'], access: 'safety', render: () => <Drivers /> },
+  { id: 'compliance', label: 'Compliance', group: 'People', roles: ['owner', 'dispatcher'], access: 'safety', render: (go) => <Compliance go={go} /> },
+  { id: 'chats', label: 'Chats', group: 'People', roles: ['owner', 'dispatcher', 'staff'], render: () => <Chats /> },
   { id: 'clock', label: 'Time clock', group: 'People', roles: ['owner', 'dispatcher'], render: () => <TimeClock /> },
   {
     id: 'team',
@@ -109,7 +111,8 @@ function Office() {
   const [page, setPage] = useState('dashboard')
   const [menuOpen, setMenuOpen] = useState(false)
   const badges = useBadges()
-  const pages = PAGES.filter((p) => p.roles.includes(me.role))
+  const { has } = useOffice()
+  const pages = PAGES.filter((p) => p.roles.includes(me.role) || (!!p.access && has(p.access)))
   const current = pages.find((p) => p.id === page) ?? pages[0]
   const groups = [...new Set(pages.map((p) => p.group))]
   const go = (id: string) => {

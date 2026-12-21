@@ -74,8 +74,9 @@ function lanes<T>(items: { item: T; start: number; end: number }[]): Lane<T>[] {
 }
 
 export function Schedule() {
-  const { drivers, scope, readOnly, canEdit, isOwner, nameOf } = useOffice()
-  const { loads } = useScopedLoads()
+  const { drivers, scopeFor, readOnly, canEditDriver, isOwner, nameOf } = useOffice()
+  const scope = scopeFor('safety')
+  const { loads } = useScopedLoads('safety')
   const today = isoDate(new Date())
   const [from, setFrom] = useState(() => weekStart(today))
   const to = addDays(from, DAYS - 1)
@@ -171,7 +172,7 @@ export function Schedule() {
               const dl = byDriver.get(drv.id) ?? []
               const off = offByDriver.get(drv.id) ?? []
               const where = whereNow(dl, off, today)
-              const editable = !readOnly && canEdit(drv.dispatcher_id)
+              const editable = !readOnly && canEditDriver(drv.dispatcher_id)
               const items: { item: BarItem; start: number; end: number }[] = [
                 ...dl
                   .map((l) => ({ l, s: loadSpan(l) }))

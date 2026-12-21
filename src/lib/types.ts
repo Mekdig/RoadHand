@@ -1,4 +1,5 @@
-export type Role = 'owner' | 'dispatcher' | 'driver'
+export type Role = 'owner' | 'dispatcher' | 'driver' | 'staff'
+export type Access = 'accounting' | 'safety'
 
 export interface Profile {
   id: string
@@ -9,6 +10,8 @@ export interface Profile {
   phone: string | null
   lang: string
   created_at: string | null
+  /** Extra areas for dispatchers and staff (owners always have both) */
+  access?: Access[]
 }
 
 export interface Org {

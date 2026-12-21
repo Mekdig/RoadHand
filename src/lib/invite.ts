@@ -8,6 +8,7 @@ export interface InviteInfo {
   invitee_name: string
   email: string
   role: string
+  access?: string[] | null
   status: 'Pending' | 'Accepted' | 'Revoked'
   expired: boolean
 }

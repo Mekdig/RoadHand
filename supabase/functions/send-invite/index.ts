@@ -37,7 +37,7 @@ Deno.serve(async (req) => {
 
   // Only invites this user may see (owner, or the person who created it)
   const { data: inv } = await db.from('invites')
-    .select('id, org_id, email, name, role, token, status, expires_at')
+    .select('id, org_id, email, name, role, access, token, status, expires_at')
     .eq('id', input.invite_id ?? '').maybeSingle()
   if (!inv) return json(404, { error: 'Invite not found' })
   if (inv.status !== 'Pending' || new Date(inv.expires_at) < new Date()) return json(400, { error: 'This invite is no longer active.' })
@@ -56,20 +56,26 @@ Deno.serve(async (req) => {
   const link = `${app.origin}${app.pathname}?invite=${inv.token}`
   const expires = new Date(inv.expires_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })
   const isDriver = inv.role === 'driver'
+  const access: string[] = inv.access ?? []
+  const roleName = inv.role === 'staff'
+    ? access.map((x: string) => x[0].toUpperCase() + x.slice(1)).join(' + ') || 'team member'
+    : inv.role
   const what = isDriver
     ? 'You will use the RoadHand driver app on your phone to see your loads, send documents and message dispatch.'
-    : 'You will manage loads, drivers, documents and broker emails in RoadHand.'
+    : inv.role === 'staff'
+      ? `You will work on ${access.includes('accounting') && access.includes('safety') ? 'invoices, factoring, collections and safety compliance' : access.includes('accounting') ? 'invoices, factoring and collections' : 'safety compliance and driver records'} in RoadHand.`
+      : 'You will manage loads, drivers, documents and broker emails in RoadHand.'
   const how = isDriver
     ? 'Open the link on your phone and create your account with this email address.'
     : 'Open the link and create your account with this email address.'
   const subject = `${inviter} invited you to ${carrier} on RoadHand`
-  const text = `Hi ${inv.name},\n\n${inviter} invited you to join ${carrier} on RoadHand as a ${inv.role}.\n${what}\n\n${how}\n${link}\n\nThis link expires ${expires}. If you weren't expecting this, you can ignore it.`
+  const text = `Hi ${inv.name},\n\n${inviter} invited you to join ${carrier} on RoadHand as ${/^[aeiou]/i.test(roleName) ? 'an' : 'a'} ${roleName}.\n${what}\n\n${how}\n${link}\n\nThis link expires ${expires}. If you weren't expecting this, you can ignore it.`
   const html = `<div style="font-family:Arial,sans-serif;font-size:15px;color:#222;max-width:520px">
 <p>Hi ${esc(inv.name)},</p>
-<p><b>${esc(inviter)}</b> invited you to join <b>${esc(carrier)}</b> on RoadHand as a <b>${esc(inv.role)}</b>.</p>
+<p><b>${esc(inviter)}</b> invited you to join <b>${esc(carrier)}</b> on RoadHand as ${/^[aeiou]/i.test(roleName) ? 'an' : 'a'} <b>${esc(roleName)}</b>.</p>
 <p>${esc(what)}</p>
 <p>${esc(how)}</p>
-<p><a href="${esc(link)}" style="display:inline-block;background:#7A1428;color:#fff;text-decoration:none;padding:12px 20px;border-radius:8px;font-weight:bold">Create my ${esc(inv.role)} account</a></p>
+<p><a href="${esc(link)}" style="display:inline-block;background:#7A1428;color:#fff;text-decoration:none;padding:12px 20px;border-radius:8px;font-weight:bold">Create my ${esc(isDriver ? 'driver' : roleName)} account</a></p>
 <p style="color:#666;font-size:13px">Or copy this link: ${esc(link)}<br>It expires ${esc(expires)}. If you weren't expecting this, you can ignore it.</p></div>`
 
   const res = await fetch('https://api.resend.com/emails', {

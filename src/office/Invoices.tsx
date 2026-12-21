@@ -48,7 +48,7 @@ type Filter = 'All' | 'Draft' | 'Unpaid' | 'Overdue' | 'Paid' | 'Void'
 
 export function Invoices() {
   const { readOnly } = useOffice()
-  const { loads } = useScopedLoads()
+  const { loads } = useScopedLoads('accounting')
   const { rows: invoices } = useInvoices()
   const [filter, setFilter] = useState<Filter>('All')
   const [open, setOpen] = useState<Invoice | null>(null)
@@ -326,13 +326,13 @@ export function BillsOfSale({
 
 /* ---------------- Invoice button for a load's detail view ---------------- */
 export function LoadInvoiceButton({ load }: { load: Load }) {
-  const { canEdit, readOnly } = useOffice()
+  const { canBill, readOnly } = useOffice()
   const { rows } = useLive<Invoice>(['invoices'], () =>
     supabase.from('invoices').select('*').eq('load_id', load.id).neq('status', 'Void'), [load.id])
   const [open, setOpen] = useState<Invoice | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const inv = rows[0]
-  const editable = canEdit(load.dispatcher_id) && !readOnly
+  const editable = canBill(load.dispatcher_id) && !readOnly
   async function create() {
     setErr(null)
     const { data, error } = await supabase.rpc('create_invoice', { p_load: load.id })
@@ -369,7 +369,7 @@ export function InvoiceEditor({
   onClose: () => void
   onReplace: (i: Invoice) => void
 }) {
-  const { canEdit, readOnly } = useOffice()
+  const { canBill, readOnly } = useOffice()
   const { org } = useAuth()
   const settings = useInvoiceSettings()
   const { rows: fresh } = useLive<Invoice>(['invoices'], () => supabase.from('invoices').select('*').eq('id', invoice.id), [invoice.id])
@@ -378,8 +378,8 @@ export function InvoiceEditor({
     supabase.from('requests').select('*').eq('load_id', load.id), [load.id])
   const { rows: docs } = useLive<LoadDoc>(['load_docs'], () => supabase.from('load_docs').select('*').eq('load_id', load.id), [load.id])
   const draft = inv.status === 'Draft'
-  const editable = draft && canEdit(load.dispatcher_id) && !readOnly
-  const canAct = canEdit(load.dispatcher_id) && !readOnly
+  const editable = draft && canBill(load.dispatcher_id) && !readOnly
+  const canAct = canBill(load.dispatcher_id) && !readOnly
 
   const [billName, setBillName] = useState(inv.bill_to_name ?? '')
   const [billEmail, setBillEmail] = useState(inv.bill_to_email ?? '')

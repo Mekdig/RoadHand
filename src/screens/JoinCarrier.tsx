@@ -1,3 +1,4 @@
+import { roleLabel } from '../tabs/team/TeamTab'
 import { Logo } from '../ui/ui'
 import { useEffect, useState } from 'react'
 import { useAuth } from '../auth/AuthProvider'
@@ -78,7 +79,7 @@ export function JoinCarrier({ token, onDismiss }: { token: string; onDismiss: ()
     body = (
       <>
         <p>
-          <strong>{invite.carrier_name}</strong> invited you to join as a <strong>{invite.role}</strong>, under the
+          <strong>{invite.carrier_name}</strong> invited you to join as <strong>{roleLabel(invite.role, invite.access)}</strong>, under the
           name <strong>{invite.invitee_name}</strong>.
         </p>
         {error && <p className="error">{error}</p>}

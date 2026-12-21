@@ -14,7 +14,8 @@ export function useComplianceItems() {
 
 /** Expired or due-soon items the signed-in person should see (their drivers + company items). */
 export function useComplianceAlerts() {
-  const { drivers, scope } = useOffice()
+  const { drivers, scopeFor } = useOffice()
+  const scope = scopeFor('safety')
   const { rows: items } = useComplianceItems()
   const mine = drivers.filter((d) => !scope || d.dispatcher_id === scope)
   return expiryRows(mine, items).filter(needsAttention)
@@ -30,7 +31,8 @@ export function ExpiryPill({ date }: { date: string }) {
 }
 
 export function Compliance({ go }: { go: (page: string) => void }) {
-  const { drivers, scope, readOnly } = useOffice()
+  const { drivers, scopeFor, readOnly } = useOffice()
+  const scope = scopeFor('safety')
   const { rows: items } = useComplianceItems()
   const [edit, setEdit] = useState<ComplianceItem | 'new' | null>(null)
   const [showAll, setShowAll] = useState(false)
