@@ -56,6 +56,11 @@ export function LoadTable({ loads, onOpen }: { loads: Load[]; onOpen: (l: Load) 
               <td className="nowrap">
                 <b>{l.load_no}</b>
                 <div className="muted small-text">{l.ref || l.broker}</div>
+                {l.status === 'Empty' && !l.originals_received_at && (
+                  <span className="pill warn" title="Paper BOL/POD not received yet">
+                    Originals missing
+                  </span>
+                )}
               </td>
               <td>{driverName(l.driver_id)}</td>
               {isOwner && <td>{nameOf(l.dispatcher_id)}</td>}
@@ -99,7 +104,7 @@ export function LoadTable({ loads, onOpen }: { loads: Load[]; onOpen: (l: Load) 
   )
 }
 
-export type LoadDraft = Omit<Load, 'id' | 'org_id' | 'status' | 'created_at'>
+export type LoadDraft = Omit<Load, 'id' | 'org_id' | 'status' | 'created_at' | 'originals_received_at' | 'originals_received_by'>
 
 export function emptyDraft(dispatcherId: string): LoadDraft {
   return {
@@ -304,6 +309,43 @@ export function LoadDetail({ load, onClose, initialTab = 'details' }: { load: Lo
   )
 }
 
+function Originals({ load: l }: { load: Load }) {
+  const { nameOf, canEdit, readOnly } = useOffice()
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const editable = !readOnly && canEdit(l.dispatcher_id)
+  async function toggle(received: boolean) {
+    setBusy(true)
+    setErr(null)
+    const { error } = await supabase
+      .from('loads')
+      .update({ originals_received_at: received ? new Date().toISOString() : null })
+      .eq('id', l.id)
+    setBusy(false)
+    if (error) setErr(errorMessage(error))
+  }
+  return (
+    <span>
+      {editable ? (
+        <label className="check" style={{ display: 'inline-flex' }}>
+          <input type="checkbox" disabled={busy} checked={!!l.originals_received_at} onChange={(e) => void toggle(e.target.checked)} />
+          {l.originals_received_at ? 'Received' : 'Not received yet'}
+        </label>
+      ) : l.originals_received_at ? (
+        'Received'
+      ) : (
+        'Not received yet'
+      )}
+      {l.originals_received_at && (
+        <div className="muted small-text">
+          {fmtDateTime(l.originals_received_at)} · {nameOf(l.originals_received_by)}
+        </div>
+      )}
+      {err && <div className="error">{err}</div>}
+    </span>
+  )
+}
+
 function LoadDetails({ load: l }: { load: Load }) {
   const { nameOf, driverName } = useOffice()
   const { rows: history } = useLive<StatusHistory>(
@@ -341,6 +383,8 @@ function LoadDetails({ load: l }: { load: Load }) {
         <span>
           {[l.commodity, l.weight && `${l.weight} lbs`].filter(Boolean).join(', ') || '—'}
         </span>
+        <span>Originals</span>
+        <Originals load={l} />
       </div>
       <div>
         <h3 style={{ marginBottom: 8 }}>Status history</h3>
@@ -362,8 +406,8 @@ function LoadDetails({ load: l }: { load: Load }) {
 
 function EditLoad({ load, onDone }: { load: Load; onDone: () => void }) {
   const [draft, setDraft] = useState<LoadDraft>(() => {
-    const { id: _id, org_id: _o, status: _s, created_at: _c, ...rest } = load
-    void _id; void _o; void _s; void _c
+    const { id: _id, org_id: _o, status: _s, created_at: _c, originals_received_at: _ra, originals_received_by: _rb, ...rest } = load
+    void _id; void _o; void _s; void _c; void _ra; void _rb
     return { ...rest, ref: rest.ref ?? '', broker: rest.broker ?? '', broker_email: rest.broker_email ?? '' }
   })
   const [busy, setBusy] = useState(false)
