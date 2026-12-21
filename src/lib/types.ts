@@ -263,6 +263,19 @@ export interface InvoiceSettings {
   remit_to: string | null
   notes: string | null
   layout: 'classic' | 'modern' | 'route' | 'simple'
+  factor_name: string | null
+  factor_email: string | null
+  next_bos_number: number
+}
+export interface BillOfSale {
+  id: string
+  org_id: string
+  number: string
+  factor_name: string
+  invoice_count: number
+  total: number
+  created_by: string | null
+  created_at: string
 }
 export interface InvoiceLine {
   description: string
@@ -286,6 +299,7 @@ export interface Invoice {
   sent_at: string | null
   paid_at: string | null
   voided_at: string | null
+  bill_of_sale_id: string | null
   created_by: string | null
   created_at: string
 }

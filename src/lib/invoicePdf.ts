@@ -1,4 +1,4 @@
-import type { Invoice, InvoiceSettings, Load } from './types'
+import type { BillOfSale, Invoice, InvoiceSettings, Load } from './types'
 
 export const money = (n: number) =>
   n.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 })
@@ -13,6 +13,9 @@ export const DEFAULT_SETTINGS: Omit<InvoiceSettings, 'org_id'> = {
   company_name: null, address: null, phone: null, email: null, mc_dot: null, logo: null,
   terms_days: 30, prefix: 'INV-', next_number: 1001, remit_to: null, notes: 'Thank you for your business.',
   layout: 'route',
+  factor_name: null,
+  factor_email: null,
+  next_bos_number: 1001,
 }
 
 export const LAYOUTS: { id: InvoiceSettings['layout']; label: string; hint: string }[] = [
@@ -643,4 +646,158 @@ export function saveBlob(blob: Blob, filename: string) {
   a.click()
   a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+/** Bill of sale (schedule of accounts) for the factoring company: same header style as Route invoices. */
+export async function billOfSalePdf(
+  b: BillOfSale,
+  rows: { inv: Invoice; load: Load | undefined }[],
+  s: Settings,
+  carrierName: string,
+) {
+  const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
+  const doc = new jsPDF({ unit: 'pt', format: 'letter' })
+  const W = doc.internal.pageSize.getWidth()
+  const H = doc.internal.pageSize.getHeight()
+  const M = 52
+  const INK: [number, number, number] = [34, 34, 38]
+  const MUTED: [number, number, number] = [128, 120, 124]
+  const ROSE: [number, number, number] = [250, 244, 245]
+  const company = s.company_name || carrierName
+  const companyLines = [...(s.address ?? '').split('\n'), s.phone, s.email, s.mc_dot].filter(Boolean) as string[]
+  const total = money(Number(b.total))
+  const c = new Date(b.created_at)
+  const created = day(`${c.getFullYear()}-${String(c.getMonth() + 1).padStart(2, '0')}-${String(c.getDate()).padStart(2, '0')}`)
+
+  const stripe = () => {
+    doc.setFillColor(...BURG)
+    doc.rect(0, 0, 7, H, 'F')
+  }
+  stripe()
+  let y = 46
+  const lh = logoBox(doc, s, M, y, 120, 46)
+  let cy = lh ? y + lh + 16 : y + 10
+  doc.setTextColor(...INK)
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(14)
+  doc.text(company, M, cy)
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(8.5)
+  doc.setTextColor(...MUTED)
+  cy += 14
+  for (const l of companyLines) {
+    doc.text(l, M, cy)
+    cy += 11
+  }
+  doc.setTextColor(...INK)
+  doc.setFontSize(30)
+  doc.text('Bill of Sale', W - M, 74, { align: 'right' })
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(11)
+  doc.setTextColor(...BURG)
+  doc.text(`No. ${b.number}`, W - M, 94, { align: 'right' })
+  doc.setDrawColor(...BURG)
+  doc.setLineWidth(1.5)
+  doc.line(W - M - 40, 104, W - M, 104)
+
+  // Summary card
+  y = Math.max(cy, 112) + 18
+  doc.setFillColor(...ROSE)
+  doc.roundedRect(M, y, W - 2 * M, 62, 10, 10, 'F')
+  const cols: [string, string][] = [
+    ['SOLD TO', b.factor_name],
+    ['DATE', created],
+    ['INVOICES', String(b.invoice_count)],
+    ['TOTAL', total],
+  ]
+  const cw = (W - 2 * M - 32) / 4
+  cols.forEach(([k, v], i) => {
+    const x = M + 16 + i * cw
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(7.5)
+    doc.setTextColor(...MUTED)
+    doc.text(k, x, y + 22)
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(i === 3 ? 15 : 11)
+    if (i === 3) doc.setTextColor(...BURG)
+    else doc.setTextColor(...INK)
+    doc.text(doc.splitTextToSize(v, cw - 8)[0], x, y + 42)
+  })
+
+  autoTable(doc, {
+    startY: y + 84,
+    head: [['#', 'INVOICE #', 'LOAD #', 'REF #', 'BILL TO', 'INVOICE DATE', { content: 'AMOUNT', styles: { halign: 'right' } }]],
+    body: rows.map((r, i) => [
+      String(i + 1),
+      r.inv.number,
+      r.load?.load_no ?? '',
+      r.load?.ref ?? '',
+      r.inv.bill_to_name ?? '',
+      day(r.inv.issue_date),
+      money(Number(r.inv.total)),
+    ]),
+    foot: [[
+      { content: `Total (${rows.length} invoice${rows.length === 1 ? '' : 's'})`, colSpan: 6, styles: { halign: 'right' } },
+      { content: total, styles: { halign: 'right' } },
+    ]],
+    theme: 'plain',
+    styles: { fontSize: 9, cellPadding: { top: 7, bottom: 7, left: 3, right: 3 }, textColor: INK },
+    headStyles: { textColor: BURG, fontStyle: 'bold', fontSize: 7.5 },
+    footStyles: { textColor: BURG, fontStyle: 'bold', fontSize: 11 },
+    columnStyles: { 0: { cellWidth: 22, textColor: MUTED }, 6: { halign: 'right', cellWidth: 82 } },
+    margin: { left: M, right: M, top: 40 },
+    willDrawPage: () => stripe(),
+    didDrawCell: (d) => {
+      if (d.section === 'head' && d.column.index === 0) {
+        doc.setDrawColor(...BURG)
+        doc.setLineWidth(1)
+        doc.line(M, d.cell.y + d.cell.height, W - M, d.cell.y + d.cell.height)
+      }
+      if (d.section === 'body' && d.column.index === 0) {
+        doc.setDrawColor(236, 228, 230)
+        doc.setLineWidth(0.6)
+        doc.line(M, d.cell.y + d.cell.height, W - M, d.cell.y + d.cell.height)
+      }
+      if (d.section === 'foot' && d.column.index === 0) {
+        doc.setDrawColor(...BURG)
+        doc.setLineWidth(1)
+        doc.line(M, d.cell.y, W - M, d.cell.y)
+      }
+    },
+  })
+
+  // Assignment statement and signature
+  y = lastY(doc) + 30
+  if (y > H - 170) {
+    doc.addPage()
+    stripe()
+    y = 60
+  }
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(9.5)
+  doc.setTextColor(...INK)
+  const statement = `For value received, ${company} sells, assigns and transfers to ${b.factor_name} all of its rights, title and interest in the accounts listed above, totaling ${total}.`
+  const st = doc.splitTextToSize(statement, W - 2 * M)
+  doc.text(st, M, y)
+  y += st.length * 13 + 44
+  const sw = (W - 2 * M - 40) / 3
+  ;['Authorized signature', 'Name and title', 'Date'].forEach((label, i) => {
+    const x = M + i * (sw + 20)
+    doc.setDrawColor(...INK)
+    doc.setLineWidth(0.6)
+    doc.line(x, y, x + sw, y)
+    doc.setFontSize(8)
+    doc.setTextColor(...MUTED)
+    doc.text(label, x, y + 12)
+  })
+
+  const pages = doc.getNumberOfPages()
+  for (let i = 1; i <= pages; i++) {
+    doc.setPage(i)
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(8)
+    doc.setTextColor(...MUTED)
+    doc.text(`${company}  ·  Bill of Sale ${b.number}${pages > 1 ? `  ·  Page ${i} of ${pages}` : ''}`, W / 2, H - 32, { align: 'center' })
+  }
+  return doc.output('blob')
 }

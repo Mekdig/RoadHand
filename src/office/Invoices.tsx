@@ -2,8 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { errorMessage, supabase } from '../lib/supabase'
 import { useLive } from '../lib/useLive'
 import { uploadLoadDoc } from '../lib/docs'
-import { DEFAULT_SETTINGS, LAYOUTS, invoicePdf, money, saveBlob } from '../lib/invoicePdf'
-import type { DriverRequest, Invoice, InvoiceLine, InvoiceSettings, InvoiceStatus, Load, LoadDoc } from '../lib/types'
+import { DEFAULT_SETTINGS, LAYOUTS, billOfSalePdf, invoicePdf, money, saveBlob } from '../lib/invoicePdf'
+import type { BillOfSale, DriverRequest, Invoice, InvoiceLine, InvoiceSettings, InvoiceStatus, Load, LoadDoc } from '../lib/types'
 import { useAuth } from '../auth/AuthProvider'
 import { Empty, Modal, PageHead } from '../ui/ui'
 import { useOffice } from './OfficeContext'
@@ -50,6 +50,10 @@ export function Invoices() {
   const [filter, setFilter] = useState<Filter>('All')
   const [open, setOpen] = useState<Invoice | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [picked, setPicked] = useState<string[]>([])
+  const [bosOpen, setBosOpen] = useState(false)
+  const { rows: bills } = useLive<BillOfSale>(['bills_of_sale'], () =>
+    supabase.from('bills_of_sale').select('*').order('created_at', { ascending: false }))
   const loadIds = new Set(loads.map((l) => l.id))
   const mine = invoices.filter((i) => loadIds.has(i.load_id))
   const active = new Set(mine.filter((i) => i.status !== 'Void').map((i) => i.load_id))
@@ -59,7 +63,11 @@ export function Invoices() {
   const unpaid = mine.filter((i) => i.status === 'Sent')
   const overdue = unpaid.filter(isOverdue)
   const month = today().slice(0, 7)
-  const paidMonth = mine.filter((i) => i.status === 'Paid' && (i.paid_at ?? '').slice(0, 7) === month)
+  const localMonth = (ts: string) => {
+    const t = new Date(ts)
+    return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}`
+  }
+  const paidMonth = mine.filter((i) => i.status === 'Paid' && !!i.paid_at && localMonth(i.paid_at) === month)
   const shown = mine.filter((i) =>
     filter === 'All' ? i.status !== 'Void'
       : filter === 'Unpaid' ? i.status === 'Sent'
@@ -73,6 +81,10 @@ export function Invoices() {
     if (error) return setErr(errorMessage(error))
     setOpen(data as Invoice)
   }
+  const factorable = (i: Invoice) => i.status === 'Sent' && !i.bill_of_sale_id
+  const pickedInv = mine.filter((i) => picked.includes(i.id) && factorable(i))
+  const billOf = (id: string | null) => bills.find((x) => x.id === id)
+  const toggle = (id: string) => setPicked((xs) => (xs.includes(id) ? xs.filter((x) => x !== id) : [...xs, id]))
 
   return (
     <section className="stack">
@@ -129,6 +141,21 @@ export function Invoices() {
           </button>
         ))}
       </div>
+      {!readOnly && pickedInv.length > 0 && (
+        <div className="card pad row between" style={{ borderColor: 'var(--burg)', borderWidth: 2 }}>
+          <b>
+            {pickedInv.length} invoice{pickedInv.length > 1 ? 's' : ''} selected · {money(sum(pickedInv))}
+          </b>
+          <div className="row">
+            <button className="small ghost" onClick={() => setPicked([])}>
+              Clear
+            </button>
+            <button className="small primary" onClick={() => setBosOpen(true)}>
+              Create bill of sale
+            </button>
+          </div>
+        </div>
+      )}
       {shown.length === 0 ? (
         <Empty>No invoices in this view.</Empty>
       ) : (
@@ -136,6 +163,7 @@ export function Invoices() {
           <table>
             <thead>
               <tr>
+                <th style={{ width: 28 }} title="Pick sent invoices for a bill of sale"></th>
                 <th>Invoice</th>
                 <th>Load</th>
                 <th>Bill to</th>
@@ -148,6 +176,11 @@ export function Invoices() {
             <tbody>
               {shown.map((i) => (
                 <tr key={i.id} className="click" onClick={() => setOpen(i)}>
+                  <td onClick={(e) => e.stopPropagation()}>
+                    {!readOnly && factorable(i) && (
+                      <input type="checkbox" aria-label={`Pick ${i.number}`} checked={picked.includes(i.id)} onChange={() => toggle(i.id)} />
+                    )}
+                  </td>
                   <td className="nowrap">
                     <b>{i.number}</b>
                   </td>
@@ -160,6 +193,9 @@ export function Invoices() {
                   </td>
                   <td>
                     <InvoicePill inv={i} />
+                    {i.bill_of_sale_id && (
+                      <div className="muted small-text">On {billOf(i.bill_of_sale_id)?.number ?? 'bill of sale'}</div>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -167,10 +203,162 @@ export function Invoices() {
           </table>
         </div>
       )}
+      <p className="muted small-text">
+        Tick sent, unpaid invoices to put them on one bill of sale for your factoring company.
+      </p>
+      {bills.length > 0 && <BillsOfSale bills={bills} invoices={invoices} loadOf={loadOf} />}
+      {bosOpen && (
+        <NewBillOfSale
+          invoices={pickedInv}
+          loadOf={loadOf}
+          onClose={() => setBosOpen(false)}
+          onDone={() => {
+            setBosOpen(false)
+            setPicked([])
+          }}
+        />
+      )}
       {open && loadOf(open.load_id) && (
         <InvoiceEditor invoice={open} load={loadOf(open.load_id)!} onClose={() => setOpen(null)} onReplace={setOpen} />
       )}
     </section>
+  )
+}
+
+/* ---------------- Bills of sale (factoring) ---------------- */
+function useBosPdf() {
+  const settings = useInvoiceSettings()
+  const { org } = useAuth()
+  return async (b: BillOfSale, invs: Invoice[], loadOf: (id: string) => Load | undefined) => {
+    const rows = invs
+      .slice()
+      .sort((a, c) => a.number.localeCompare(c.number, undefined, { numeric: true }))
+      .map((inv) => ({ inv, load: loadOf(inv.load_id) }))
+    saveBlob(await billOfSalePdf(b, rows, settings, org?.name ?? ''), `Bill of Sale ${b.number}.pdf`)
+  }
+}
+
+function NewBillOfSale({
+  invoices,
+  loadOf,
+  onClose,
+  onDone,
+}: {
+  invoices: Invoice[]
+  loadOf: (id: string) => Load | undefined
+  onClose: () => void
+  onDone: () => void
+}) {
+  const settings = useInvoiceSettings()
+  const makePdf = useBosPdf()
+  const [factor, setFactor] = useState(settings.factor_name ?? '')
+  const savedFactor = settings.factor_name
+  useEffect(() => {
+    // Settings load a moment after the dialog opens: fill the saved factoring company if nothing was typed
+    if (savedFactor) setFactor((f) => f || savedFactor)
+  }, [savedFactor])
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const total = invoices.reduce((a, i) => a + Number(i.total), 0)
+  async function create(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setErr(null)
+    const { data, error } = await supabase.rpc('create_bill_of_sale', { p_invoices: invoices.map((i) => i.id), p_factor: factor })
+    if (error) {
+      setBusy(false)
+      return setErr(errorMessage(error))
+    }
+    try {
+      await makePdf(data as BillOfSale, invoices, loadOf)
+    } catch (e2) {
+      setErr(errorMessage(e2))
+    }
+    setBusy(false)
+    onDone()
+  }
+  return (
+    <Modal title="Create bill of sale" onClose={onClose}>
+      <form className="stack" onSubmit={create}>
+        <p>
+          <b>{invoices.length}</b> invoice{invoices.length > 1 ? 's' : ''} totaling <b>{money(total)}</b>:{' '}
+          <span className="muted">{invoices.map((i) => i.number).join(', ')}</span>
+        </p>
+        <label>
+          Factoring company (sold to)
+          <input required maxLength={120} placeholder="e.g. RTS Financial" value={factor} onChange={(e) => setFactor(e.target.value)} />
+        </label>
+        <p className="muted small-text">
+          Creates the next bill of sale number and downloads the PDF with your company header, every invoice and the total.
+          These invoices can't go on another bill of sale. Check the wording with your factoring company; some require their own form.
+        </p>
+        {err && <p className="error">{err}</p>}
+        <div className="actions">
+          <button type="button" className="ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="primary" disabled={busy}>
+            {busy ? 'Creating…' : 'Create and download PDF'}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+function BillsOfSale({
+  bills,
+  invoices,
+  loadOf,
+}: {
+  bills: BillOfSale[]
+  invoices: Invoice[]
+  loadOf: (id: string) => Load | undefined
+}) {
+  const makePdf = useBosPdf()
+  const [err, setErr] = useState<string | null>(null)
+  return (
+    <div className="stack">
+      <h3>Bills of sale</h3>
+      {err && <p className="error">{err}</p>}
+      <div className="card table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Number</th>
+              <th>Sold to</th>
+              <th>Date</th>
+              <th>Invoices</th>
+              <th style={{ textAlign: 'right' }}>Total</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {bills.map((b) => (
+              <tr key={b.id}>
+                <td>
+                  <b>{b.number}</b>
+                </td>
+                <td>{b.factor_name}</td>
+                <td className="small-text nowrap">{new Date(b.created_at).toLocaleDateString()}</td>
+                <td>{b.invoice_count}</td>
+                <td style={{ textAlign: 'right' }}>{money(Number(b.total))}</td>
+                <td style={{ textAlign: 'right' }}>
+                  <button
+                    className="small"
+                    onClick={() =>
+                      void makePdf(b, invoices.filter((i) => i.bill_of_sale_id === b.id), loadOf).catch((e) => setErr(errorMessage(e)))
+                    }
+                  >
+                    Download PDF
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
   )
 }
 
@@ -373,8 +561,11 @@ function InvoiceEditor({
           <b style={{ fontSize: 20 }}>{money(draft ? total : Number(inv.total))}</b>
         </div>
 
-        {!draft && inv.status !== 'Void' && (
+        {!draft && inv.status !== 'Void' && !inv.bill_of_sale_id && (
           <p className="note">This invoice was sent, so it's locked. To change it, void it and create a new one.</p>
+        )}
+        {inv.bill_of_sale_id && (
+          <p className="note">This invoice is on a bill of sale for your factoring company, so it's locked and can't be voided.</p>
         )}
 
         <div className="grid2">
@@ -526,7 +717,7 @@ function InvoiceEditor({
               Undo paid
             </button>
           )}
-          {canAct && inv.status !== 'Void' && (
+          {canAct && inv.status !== 'Void' && !inv.bill_of_sale_id && (
             <button type="button" className="ghost danger" onClick={() => void voidIt()}>
               Void
             </button>
@@ -578,7 +769,7 @@ export function InvoiceSettingsCard() {
     const sample: Invoice = {
       id: 'sample', org_id: me.org_id, load_id: 'sample', number: `${f.prefix}${f.next_number}`, status: 'Draft',
       bill_to_name: 'Sample Broker Logistics', bill_to_email: 'billing@samplebroker.com', bill_to_address: '500 Commerce Ave\nChicago, IL 60601',
-      issue_date: d, due_date: due, total: 1925.5, notes: f.notes, sent_at: null, paid_at: null, voided_at: null, created_by: null, created_at: d,
+      issue_date: d, due_date: due, total: 1925.5, notes: f.notes, sent_at: null, paid_at: null, voided_at: null, bill_of_sale_id: null, created_by: null, created_at: d,
       lines: [
         { description: 'Linehaul', amount: 1850 },
         { description: 'Detention', amount: 75.5 },
@@ -615,6 +806,8 @@ export function InvoiceSettingsCard() {
       remit_to: clean(f.remit_to),
       notes: clean(f.notes),
       layout: f.layout,
+      factor_name: clean(f.factor_name),
+      factor_email: clean(f.factor_email),
       updated_at: new Date().toISOString(),
     }
     const { error } = await supabase.from('invoice_settings').upsert(row)
@@ -675,6 +868,14 @@ export function InvoiceSettingsCard() {
           Remit payment to (optional)
           <textarea rows={3} maxLength={500} placeholder={'Example: Pay by ACH to Your Company LLC\nor mail checks to 123 Main St, City, ST\nor your factoring company\'s remit address'} {...txt('remit_to')} />
           <small className="muted">Printed at the bottom of every invoice. Leave it empty to hide that section.</small>
+        </label>
+        <label>
+          Factoring company (for bills of sale)
+          <input maxLength={120} placeholder="e.g. RTS Financial" {...txt('factor_name')} />
+        </label>
+        <label>
+          Factoring company email
+          <input type="email" maxLength={120} {...txt('factor_email')} />
         </label>
         <label>
           Default note on invoices
