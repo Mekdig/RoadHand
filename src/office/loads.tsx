@@ -129,13 +129,14 @@ export function emptyDraft(dispatcherId: string): LoadDraft {
     dock: '',
     commodity: '',
     weight: '',
+    loaded_miles: null,
   }
 }
 
 /** Convert '' to null for optional columns */
 export function cleanDraft(d: LoadDraft) {
-  const out: Record<string, string | null> = {}
-  for (const [k, v] of Object.entries(d)) out[k] = typeof v === 'string' && v.trim() === '' ? null : (v as string)
+  const out: Record<string, string | number | null> = {}
+  for (const [k, v] of Object.entries(d)) out[k] = typeof v === 'string' && v.trim() === '' ? null : (v as string | number | null)
   out.load_no = d.load_no?.trim() ?? ''
   return out
 }
@@ -191,6 +192,16 @@ export function LoadFields({ value, onChange }: { value: LoadDraft; onChange: (d
         </label>
         <label>
           Weight (lbs)<input value={value.weight ?? ''} onChange={set('weight')} />
+        </label>
+        <label>
+          Loaded miles
+          <input
+            type="number"
+            min={0}
+            max={20000}
+            value={value.loaded_miles ?? ''}
+            onChange={(e) => onChange({ ...value, loaded_miles: e.target.value === '' ? null : Math.round(Number(e.target.value)) })}
+          />
         </label>
       </div>
       <label>
@@ -501,7 +512,7 @@ function LoadDetails({ load: l }: { load: Load }) {
         <span>{l.dock || '—'}</span>
         <span>Cargo</span>
         <span>
-          {[l.commodity, l.weight && `${l.weight} lbs`].filter(Boolean).join(', ') || '—'}
+          {[l.commodity, l.weight && `${l.weight} lbs`, l.loaded_miles != null && `${l.loaded_miles} loaded mi`].filter(Boolean).join(', ') || '—'}
         </span>
         <span>Rate</span>
         <span>{rate == null ? <span className="muted">Not set (Edit load to add it)</span> : <b>{money(rate)}</b>}</span>

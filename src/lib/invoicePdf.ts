@@ -903,9 +903,11 @@ export async function settlementPdf(st: Settlement, driverName: string, s: Setti
   const deds = st.lines.filter((l) => l.kind === 'deduct')
   const sumOf = (xs: typeof st.lines) => xs.reduce((a, l) => a + Number(l.amount), 0)
   const showRate = loads.some((l) => l.rate != null)
-  const showMiles = loads.some((l) => l.miles || l.dh_miles)
-  const dh = loads.reduce((a, l) => a + (Number(l.dh_miles) || 0), 0)
+  const showMiles = loads.some((l) => l.miles)
   const mi = loads.reduce((a, l) => a + (Number(l.miles) || 0), 0)
+  const fee = Number(st.dispatch_fee_pct) || 0
+  const showFee = showRate && fee > 0
+  const after = (r: number) => Math.round(r * (1 - fee / 100) * 100) / 100
   const pct = st.pay_type === 'percent' && Number(st.pay_rate) ? ` (${Number(st.pay_rate)}%)` : ''
 
   if (loads.length) {
@@ -918,7 +920,8 @@ export async function settlementPdf(st: Settlement, driverName: string, s: Setti
         [short(l.pickup_date), from ?? ''].filter(Boolean).join('\n'),
         [short(l.delivery_date), to ?? ''].filter(Boolean).join('\n'),
         ...(showRate ? [l.rate != null ? money(Number(l.rate)) : ''] : []),
-        ...(showMiles ? [l.dh_miles ? String(l.dh_miles) : '', l.miles ? String(l.miles) : ''] : []),
+        ...(showFee ? [l.rate != null ? money(after(Number(l.rate))) : ''] : []),
+        ...(showMiles ? [l.miles ? String(l.miles) : ''] : []),
         money(Number(l.amount)),
       ]
     })
@@ -929,18 +932,20 @@ export async function settlementPdf(st: Settlement, driverName: string, s: Setti
       head: [[
         'LOAD #', 'PICKUP', 'DELIVERY',
         ...(showRate ? [{ content: 'RATE', styles: R }] : []),
-        ...(showMiles ? [{ content: 'DH MI', styles: R }, { content: 'LOADED MI', styles: R }] : []),
+        ...(showFee ? [{ content: `AFTER ${fee}% FEE`, styles: R }] : []),
+        ...(showMiles ? [{ content: 'LOADED MI', styles: R }] : []),
         { content: `PAY${pct}`, styles: R },
       ]],
       body,
       foot: [[
         { content: `${loads.length} load${loads.length === 1 ? '' : 's'}`, colSpan: 3 },
         ...(showRate ? [{ content: money(rateTotal), styles: R }] : []),
-        ...(showMiles ? [{ content: dh ? String(dh) : '', styles: R }, { content: mi ? String(mi) : '', styles: R }] : []),
+        ...(showFee ? [{ content: money(after(rateTotal)), styles: R }] : []),
+        ...(showMiles ? [{ content: mi ? String(mi) : '', styles: R }] : []),
         { content: money(sumOf(loads)), styles: R },
       ]],
       columnStyles: Object.fromEntries(
-        Array.from({ length: 4 + (showRate ? 1 : 0) + (showMiles ? 2 : 0) }, (_, i) => [i, i >= 3 ? { halign: 'right' as const } : {}]),
+        Array.from({ length: 4 + (showRate ? 1 : 0) + (showFee ? 1 : 0) + (showMiles ? 1 : 0) }, (_, i) => [i, i >= 3 ? { halign: 'right' as const } : {}]),
       ),
     })
     y = lastY() + 16
@@ -963,10 +968,11 @@ export async function settlementPdf(st: Settlement, driverName: string, s: Setti
   // Summary box
   const rows: [string, string, boolean][] = [
     ['Gross pay', money(Number(st.gross)), false],
-    ['Expenses & deductions', '-' + money(Number(st.deductions)), false],
+    ['Expenses & deductions', (Number(st.deductions) ? '-' : '') + money(Number(st.deductions)), false],
     [`Net pay${st.truck ? ` (truck ${st.truck})` : ''}`, money(Number(st.net)), true],
   ]
   if (ytd != null) rows.push([`Year to date net pay (through ${short(st.period_end)})`, money(ytd), false])
+  if (st.pay_due && st.status !== 'Paid') rows.push(['Pay by', short(st.pay_due), false])
   const boxH = rows.length * 20 + 16
   if (y + boxH > H - 60) {
     doc.addPage()

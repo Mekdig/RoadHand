@@ -64,6 +64,8 @@ export interface Load {
   dock: string | null
   commodity: string | null
   weight: string | null
+  /** Loaded miles, for per-mile pay */
+  loaded_miles?: number | null
   status: LoadStatus
   created_at: string
   originals_received_at: string | null
@@ -325,8 +327,14 @@ export interface DriverPay {
   pay_type: PayType
   pay_rate: number
   recurring: { description: string; amount: number }[]
-  /** Per-mile pay also covers deadhead miles */
+  /** Per-mile pay also covers deadhead miles (no longer used) */
   pay_deadhead: boolean
+  /** Dispatch fee taken off the load rate before percent pay */
+  dispatch_fee_pct: number
+  /** Dispatcher's commission, % of the load rate (office only) */
+  dispatcher_commission_pct: number
+  /** Driver is paid this many days after the pay period ends (0 = not set) */
+  pay_terms_days: number
   /** Show each load's rate on the driver's statement */
   show_rate: boolean
   updated_by: string | null
@@ -364,6 +372,8 @@ export interface Settlement {
   pay_type: PayType
   pay_rate: number
   pay_deadhead: boolean
+  dispatch_fee_pct: number
+  pay_due: string | null
   truck: string | null
   lines: SettlementLine[]
   gross: number

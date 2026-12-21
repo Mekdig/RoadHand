@@ -39,7 +39,6 @@ const normLines = (ls: SettlementLine[]): SettlementLine[] =>
           pickup_date: l.pickup_date ?? null,
           delivery_date: l.delivery_date ?? null,
           miles: numOrNull(l.miles),
-          dh_miles: numOrNull(l.dh_miles),
           ...(l.rate != null ? { rate: Number(l.rate) } : {}),
           amount: round2(Number(l.amount) || 0),
         }
@@ -68,13 +67,16 @@ function lastWeek() {
   return { start: addDays(thisMonday, -7), end: addDays(thisMonday, -1) }
 }
 
-function payLabel(p: { pay_type: PayType; pay_rate: number; pay_deadhead?: boolean } | undefined) {
+function payLabel(p: { pay_type: PayType; pay_rate: number; dispatch_fee_pct?: number } | undefined) {
   if (!p || !Number(p.pay_rate)) return 'Not set'
   const r = Number(p.pay_rate)
+  const fee = Number(p.dispatch_fee_pct) || 0
   return p.pay_type === 'percent'
-    ? `${r}% of load rate`
+    ? fee
+      ? `${r}% after ${fee}% dispatch fee`
+      : `${r}% of load rate`
     : p.pay_type === 'per_mile'
-      ? `${money(r)} per ${p.pay_deadhead ? 'mile (incl. deadhead)' : 'loaded mile'}`
+      ? `${money(r)} per loaded mile`
       : `${money(r)} per load`
 }
 
@@ -278,6 +280,7 @@ export function Settlements() {
           all={settlements}
           driverName={driverName(open.driver_id)}
           showRate={pay.find((p) => p.driver_id === open.driver_id)?.show_rate ?? true}
+          commissionPct={Number(pay.find((p) => p.driver_id === open.driver_id)?.dispatcher_commission_pct) || 0}
           onClose={() => setOpenId(null)}
         />
       )}
@@ -314,8 +317,10 @@ function settlementCsv(s: Settlement, driverName: string, ytd: number) {
     ['Truck', s.truck ?? ''],
     ['Pay period', `${s.period_start} to ${s.period_end}`],
     ['Status', s.status],
+    ...(s.pay_due ? [['Pay by', s.pay_due]] : []),
+    ...(Number(s.dispatch_fee_pct) ? [['Dispatch fee', `${Number(s.dispatch_fee_pct)}%`]] : []),
     [],
-    ['Type', 'Load / item', 'Pickup date', 'Delivery date', 'Date', 'Rate', 'DH miles', 'Loaded miles', 'Notes', 'Amount'],
+    ['Type', 'Load / item', 'Pickup date', 'Delivery date', 'Date', 'Rate', 'After dispatch fee', 'Loaded miles', 'Notes', 'Amount'],
     ...s.lines.map((l) => [
       l.kind === 'load' ? 'Load' : l.kind === 'add' ? 'Extra pay' : 'Deduction',
       l.description.replace(/\s*→\s*/g, ' to '),
@@ -323,7 +328,7 @@ function settlementCsv(s: Settlement, driverName: string, ytd: number) {
       l.delivery_date ?? '',
       l.date ?? '',
       l.rate ?? '',
-      l.dh_miles ?? '',
+      l.rate != null && Number(s.dispatch_fee_pct) ? round2(Number(l.rate) * (1 - Number(s.dispatch_fee_pct) / 100)) : '',
       l.miles ?? '',
       l.note ?? '',
       l.kind === 'deduct' ? -Number(l.amount) : Number(l.amount),
@@ -497,12 +502,14 @@ function SettlementEditor({
   all,
   driverName,
   showRate,
+  commissionPct,
   onClose,
 }: {
   s: Settlement
   all: Settlement[]
   driverName: string
   showRate: boolean
+  commissionPct: number
   onClose: () => void
 }) {
   const { readOnly } = useOffice()
@@ -545,8 +552,10 @@ function SettlementEditor({
   const deductions = sum(dedRows)
   const net = round2(gross - deductions)
   const miles = loadRows.reduce((a, { l }) => a + (Number(l.miles) || 0), 0)
-  const dh = loadRows.reduce((a, { l }) => a + (Number(l.dh_miles) || 0), 0)
+  const fee = Number(s.dispatch_fee_pct) || 0
+  const afterFee = (r: number) => round2(r * (1 - fee / 100))
   const loadGross = round2(loadRows.reduce((a, { l }) => a + (rateOf(l) ?? 0), 0))
+  const commission = round2((loadGross * commissionPct) / 100)
   const ytd = ytdNet(all, { ...s, net, status: s.status })
   const dirty =
     JSON.stringify(normLines(lines)) !== JSON.stringify(normLines(s.lines)) ||
@@ -555,14 +564,14 @@ function SettlementEditor({
     start !== s.period_start ||
     end !== s.period_end
 
-  const perMile = (l: SettlementLine) => round2(((Number(l.miles) || 0) + (s.pay_deadhead ? Number(l.dh_miles) || 0 : 0)) * Number(s.pay_rate))
+  const perMile = (l: SettlementLine) => round2((Number(l.miles) || 0) * Number(s.pay_rate))
   const patch = (i: number, p: Partial<SettlementLine>) =>
     setLines((xs) =>
       xs.map((l, j) => {
         if (j !== i) return l
         const n = { ...l, ...p }
         // Per-mile drivers: pay follows the miles
-        if ((p.miles !== undefined || p.dh_miles !== undefined) && l.kind === 'load' && s.pay_type === 'per_mile') n.amount = perMile(n)
+        if (p.miles !== undefined && l.kind === 'load' && s.pay_type === 'per_mile') n.amount = perMile(n)
         return n
       }),
     )
@@ -572,15 +581,18 @@ function SettlementEditor({
     if (!l) return
     const rate = rates.find((x) => x.load_id === id)?.rate
     const amount =
-      s.pay_type === 'percent' ? round2(((Number(rate) || 0) * Number(s.pay_rate)) / 100) : s.pay_type === 'flat' ? Number(s.pay_rate) : 0
+      s.pay_type === 'percent'
+        ? round2((afterFee(Number(rate) || 0) * Number(s.pay_rate)) / 100)
+        : s.pay_type === 'flat'
+          ? Number(s.pay_rate)
+          : round2((Number(l.loaded_miles) || 0) * Number(s.pay_rate))
     const load: SettlementLine = {
       kind: 'load',
       load_id: l.id,
       description: `${l.load_no} ${cityState(l.origin)} → ${cityState(l.dest)}`,
       pickup_date: l.pickup_date,
       delivery_date: l.delivery_date,
-      miles: null,
-      dh_miles: null,
+      miles: l.loaded_miles ?? null,
       ...(showRate && rate != null ? { rate: Number(rate) } : {}),
       amount,
     }
@@ -706,6 +718,7 @@ function SettlementEditor({
               {payLabel(s)}
               {s.issued_at ? ` · issued ${new Date(s.issued_at).toLocaleDateString()}` : ''}
               {s.paid_at ? ` · paid ${new Date(s.paid_at).toLocaleDateString()}` : ''}
+              {s.pay_due && s.status !== 'Paid' ? ` · pay by ${fmtDay(s.pay_due)}` : ''}
             </span>
           </div>
           {editable ? (
@@ -746,7 +759,7 @@ function SettlementEditor({
                 <th>Pickup</th>
                 <th>Delivery</th>
                 <th style={{ textAlign: 'right' }}>Rate</th>
-                <th style={{ textAlign: 'right' }}>DH miles</th>
+                {fee > 0 && <th style={{ textAlign: 'right' }}>After {fee}% fee</th>}
                 <th style={{ textAlign: 'right' }}>Loaded miles</th>
                 <th style={{ textAlign: 'right' }}>Pay{s.pay_type === 'percent' && Number(s.pay_rate) ? ` (${Number(s.pay_rate)}%)` : ''}</th>
                 {editable && <th></th>}
@@ -755,7 +768,7 @@ function SettlementEditor({
             <tbody>
               {loadRows.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="muted">
+                  <td colSpan={9} className="muted">
                     No delivered loads on this settlement.
                   </td>
                 </tr>
@@ -780,7 +793,7 @@ function SettlementEditor({
                       {rate != null ? money(rate) : '—'}
                       {rate != null && l.rate == null && <div className="muted small-text">not on driver copy</div>}
                     </td>
-                    <td style={{ textAlign: 'right' }}>{editable ? num(`Deadhead miles for ${no}`, l.dh_miles, (n) => patch(i, { dh_miles: n })) : (l.dh_miles ?? '')}</td>
+                    {fee > 0 && <td style={{ textAlign: 'right' }}>{rate != null ? money(afterFee(rate)) : '—'}</td>}
                     <td style={{ textAlign: 'right' }}>{editable ? num(`Miles for ${no}`, l.miles, (n) => patch(i, { miles: n })) : (l.miles ?? '')}</td>
                     <td style={{ textAlign: 'right' }}>{amountCell(l, i)}</td>
                     {editable && (
@@ -803,9 +816,11 @@ function SettlementEditor({
                     </b>
                   </td>
                   <td style={{ textAlign: 'right' }}>{loadGross ? <b>{money(loadGross)}</b> : ''}</td>
-                  <td style={{ textAlign: 'right' }}>
-                    <b>{dh || ''}</b>
-                  </td>
+                  {fee > 0 && (
+                    <td style={{ textAlign: 'right' }}>
+                      <b>{loadGross ? money(afterFee(loadGross)) : ''}</b>
+                    </td>
+                  )}
                   <td style={{ textAlign: 'right' }}>
                     <b>{miles || ''}</b>
                   </td>
@@ -887,6 +902,18 @@ function SettlementEditor({
               <span>Year to date net pay (through {fmtDay(end)})</span>
               <b>{money(ytd)}</b>
             </div>
+            {s.pay_due && (
+              <div className="row between muted small-text">
+                <span>Pay by</span>
+                <b>{fmtDay(s.pay_due)}</b>
+              </div>
+            )}
+            {commissionPct > 0 && loadGross > 0 && (
+              <div className="row between muted small-text" title="For your records. Not on the driver's copy.">
+                <span>Dispatcher commission ({commissionPct}%) · office only</span>
+                <b>{money(commission)}</b>
+              </div>
+            )}
           </div>
         </div>
         {net < 0 && <p className="notice">Expenses are more than the pay. Check the amounts, or carry part of an expense to the next settlement.</p>}
@@ -960,13 +987,18 @@ function DriverPaySetup({ drivers, pay }: { drivers: Driver[]; pay: DriverPay[] 
   if (drivers.length === 0) return <Empty>Add drivers first, then set up how each one is paid.</Empty>
   return (
     <div className="stack">
-      <p className="muted small-text">How each driver is paid. New settlements use this to fill in load pay and recurring deductions. Only the owner and Accounting can see it.</p>
+      <p className="muted small-text">
+        How each driver is paid, set when the driver is added (Drivers page) or here. New settlements use it automatically. Only the owner and
+        Accounting can see it; dispatchers can't.
+      </p>
       <div className="card table-wrap">
         <table>
           <thead>
             <tr>
               <th>Driver</th>
               <th>Pay</th>
+              <th>Dispatcher commission</th>
+              <th>Paid within</th>
               <th>Recurring deductions</th>
               <th></th>
             </tr>
@@ -981,6 +1013,8 @@ function DriverPaySetup({ drivers, pay }: { drivers: Driver[]; pay: DriverPay[] 
                     {d.status !== 'Active' && <span className="muted small-text"> · inactive</span>}
                   </td>
                   <td>{p && Number(p.pay_rate) ? payLabel(p) : <span className="pill warn">Not set</span>}</td>
+                  <td>{p && Number(p.dispatcher_commission_pct) ? `${Number(p.dispatcher_commission_pct)}%` : '—'}</td>
+                  <td>{p?.pay_terms_days ? `${p.pay_terms_days} days` : '—'}</td>
                   <td className="small-text">
                     {p?.recurring.length ? p.recurring.map((r) => `${r.description} ${money(Number(r.amount))}`).join(', ') : <span className="muted">None</span>}
                   </td>
@@ -1002,119 +1036,182 @@ function DriverPaySetup({ drivers, pay }: { drivers: Driver[]; pay: DriverPay[] 
   )
 }
 
-function PayEditor({ driver, current, onClose }: { driver: Driver; current?: DriverPay; onClose: () => void }) {
-  const [type, setType] = useState<PayType>(current?.pay_type ?? 'percent')
-  const [deadhead, setDeadhead] = useState(current?.pay_deadhead ?? false)
-  const [showRate, setShowRate] = useState(current?.show_rate ?? true)
-  const [rate, setRate] = useState(current ? String(Number(current.pay_rate)) : '')
-  const [rec, setRec] = useState<{ description: string; amount: string }[]>(
-    (current?.recurring ?? []).map((r) => ({ description: r.description, amount: String(r.amount) })),
+export interface PayDraft {
+  pay_type: PayType
+  rate: string
+  fee: string
+  commission: string
+  terms: string
+  show_rate: boolean
+  rec: { description: string; amount: string }[]
+}
+
+export function payDraftFrom(p?: DriverPay): PayDraft {
+  return {
+    pay_type: p?.pay_type ?? 'percent',
+    rate: p ? String(Number(p.pay_rate)) : '',
+    fee: p && Number(p.dispatch_fee_pct) ? String(Number(p.dispatch_fee_pct)) : '',
+    commission: p && Number(p.dispatcher_commission_pct) ? String(Number(p.dispatcher_commission_pct)) : '',
+    terms: p && p.pay_terms_days ? String(p.pay_terms_days) : '',
+    show_rate: p?.show_rate ?? true,
+    rec: (p?.recurring ?? []).map((r) => ({ description: r.description, amount: String(r.amount) })),
+  }
+}
+
+/** Check a pay draft; returns the row to save, or an error message */
+export function payRow(d: PayDraft): { error: string } | { row: Omit<DriverPay, 'driver_id' | 'org_id' | 'updated_by' | 'updated_at'> } {
+  const pct = (t: string) => (t.trim() === '' ? 0 : Number(t))
+  const r = Number(d.rate)
+  if (d.rate.trim() === '' || !Number.isFinite(r) || r < 0) return { error: 'Enter the pay rate as a number.' }
+  if (d.pay_type === 'percent' && r > 100) return { error: 'A percentage can’t be more than 100.' }
+  const fee = pct(d.fee)
+  const com = pct(d.commission)
+  const terms = d.terms.trim() === '' ? 0 : Number(d.terms)
+  if (!Number.isFinite(fee) || fee < 0 || fee > 100) return { error: 'Dispatch fee must be between 0 and 100%.' }
+  if (!Number.isFinite(com) || com < 0 || com > 100) return { error: 'Dispatcher commission must be between 0 and 100%.' }
+  if (!Number.isInteger(terms) || terms < 0 || terms > 365) return { error: 'Pay terms must be a whole number of days (0–365).' }
+  const recurring = []
+  for (const x of d.rec) {
+    if (!x.description.trim() && !x.amount.trim()) continue
+    const a = Number(x.amount)
+    if (!x.description.trim() || !Number.isFinite(a) || a < 0) return { error: 'Each deduction needs a name and an amount.' }
+    recurring.push({ description: x.description.trim(), amount: round2(a) })
+  }
+  return {
+    row: {
+      pay_type: d.pay_type,
+      pay_rate: r,
+      dispatch_fee_pct: d.pay_type === 'percent' ? fee : 0,
+      dispatcher_commission_pct: com,
+      pay_terms_days: terms,
+      show_rate: d.show_rate,
+      pay_deadhead: false,
+      recurring,
+    },
+  }
+}
+
+/** Pay settings for one driver: set at onboarding by the owner or Accounting, used on every settlement */
+export function PayFields({ value: d, onChange }: { value: PayDraft; onChange: (d: PayDraft) => void }) {
+  const set = (p: Partial<PayDraft>) => onChange({ ...d, ...p })
+  const unit = PAY_TYPES.find((p) => p.id === d.pay_type)!.unit
+  const r = Number(d.rate) || 0
+  const fee = Number(d.fee) || 0
+  return (
+    <div className="stack">
+      <div className="grid3">
+        <label>
+          Pay type
+          <select value={d.pay_type} onChange={(e) => set({ pay_type: e.target.value as PayType })}>
+            {PAY_TYPES.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          {d.pay_type === 'percent' ? 'Driver / truck gets (%)' : `Rate (${unit})`}
+          <input
+            inputMode="decimal"
+            placeholder={d.pay_type === 'percent' ? 'e.g. 100 or 30' : d.pay_type === 'per_mile' ? 'e.g. 0.60' : 'e.g. 450'}
+            value={d.rate}
+            onChange={(e) => set({ rate: e.target.value })}
+          />
+        </label>
+        {d.pay_type === 'percent' && (
+          <label>
+            Dispatch fee (%)
+            <input inputMode="decimal" placeholder="e.g. 12" value={d.fee} onChange={(e) => set({ fee: e.target.value })} />
+          </label>
+        )}
+        <label>
+          Dispatcher commission (%)
+          <input inputMode="decimal" placeholder="e.g. 5" value={d.commission} onChange={(e) => set({ commission: e.target.value })} />
+        </label>
+        <label>
+          Pay driver within (days)
+          <input inputMode="numeric" placeholder="e.g. 7" value={d.terms} onChange={(e) => set({ terms: e.target.value })} />
+        </label>
+      </div>
+      <p className="muted small-text">
+        {d.pay_type === 'percent'
+          ? `Example: on a $2,400 load the driver gets ${money(round2(2400 * (1 - fee / 100) * (r / 100)))}` +
+            (fee ? ` (${fee}% dispatch fee off first, then ${r || 0}%).` : '.') +
+            ' Owner-operators: 100% with a dispatch fee. Company drivers: e.g. 30% with no fee.'
+          : d.pay_type === 'per_mile'
+            ? 'Pay = loaded miles on the load × this rate.'
+            : 'The same amount for every load.'}{' '}
+        Dispatcher commission is for your records and never shows on the driver's copy.
+      </p>
+      <label className="row" style={{ gap: 8, justifyContent: 'flex-start', textAlign: 'left', flexDirection: 'row' }}>
+        <input type="checkbox" style={{ width: 'auto' }} checked={d.show_rate} onChange={(e) => set({ show_rate: e.target.checked })} />
+        Show each load's rate on the driver's statement (usual for owner-operators)
+      </label>
+      <div>
+        <b>Recurring deductions</b>
+        <p className="muted small-text">Taken on every settlement, e.g. insurance, ELD, escrow, trailer rental. You can still change them on each settlement.</p>
+      </div>
+      <datalist id="pay-ded">
+        {DEDUCTIONS.map((x) => (
+          <option key={x} value={x} />
+        ))}
+      </datalist>
+      {d.rec.map((x, i) => (
+        <div key={i} className="row">
+          <input
+            aria-label="Deduction name"
+            list="pay-ded"
+            placeholder="Name"
+            maxLength={120}
+            value={x.description}
+            onChange={(e) => set({ rec: d.rec.map((y, j) => (j === i ? { ...y, description: e.target.value } : y)) })}
+          />
+          <input
+            aria-label="Deduction amount"
+            inputMode="decimal"
+            placeholder="Amount"
+            style={{ width: 120 }}
+            value={x.amount}
+            onChange={(e) => set({ rec: d.rec.map((y, j) => (j === i ? { ...y, amount: e.target.value } : y)) })}
+          />
+          <button type="button" className="small" aria-label="Remove deduction" onClick={() => set({ rec: d.rec.filter((_, j) => j !== i) })}>
+            Remove
+          </button>
+        </div>
+      ))}
+      {d.rec.length < 20 && (
+        <div>
+          <button type="button" className="small" onClick={() => set({ rec: [...d.rec, { description: '', amount: '' }] })}>
+            + Recurring deduction
+          </button>
+        </div>
+      )}
+    </div>
   )
+}
+
+function PayEditor({ driver, current, onClose }: { driver: Driver; current?: DriverPay; onClose: () => void }) {
+  const [draft, setDraft] = useState<PayDraft>(() => payDraftFrom(current))
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
-  const unit = PAY_TYPES.find((p) => p.id === type)!.unit
 
   async function save() {
-    const r = Number(rate)
-    if (rate.trim() === '' || !Number.isFinite(r) || r < 0) return setErr('Enter the pay rate as a number.')
-    if (type === 'percent' && r > 100) return setErr('A percentage can’t be more than 100.')
-    const recurring = []
-    for (const x of rec) {
-      if (!x.description.trim() && !x.amount.trim()) continue
-      const a = Number(x.amount)
-      if (!x.description.trim() || !Number.isFinite(a) || a < 0) return setErr('Each deduction needs a name and an amount.')
-      recurring.push({ description: x.description.trim(), amount: round2(a) })
-    }
+    const res = payRow(draft)
+    if ('error' in res) return setErr(res.error)
     setBusy(true)
     setErr(null)
-    const { error } = await supabase
-      .from('driver_pay')
-      .upsert({ driver_id: driver.id, org_id: driver.org_id, pay_type: type, pay_rate: r, recurring, pay_deadhead: deadhead, show_rate: showRate })
+    const { error } = await supabase.from('driver_pay').upsert({ driver_id: driver.id, org_id: driver.org_id, ...res.row })
     setBusy(false)
     if (error) return setErr(errorMessage(error))
     onClose()
   }
 
   return (
-    <Modal title={`Pay for ${driver.name}`} onClose={onClose}>
+    <Modal title={`Pay for ${driver.name}`} onClose={onClose} wide>
       <div className="stack">
-        <div className="grid2">
-          <label>
-            Pay type
-            <select value={type} onChange={(e) => setType(e.target.value as PayType)}>
-              {PAY_TYPES.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Rate ({unit})
-            <input
-              inputMode="decimal"
-              placeholder={type === 'percent' ? 'e.g. 25' : type === 'per_mile' ? 'e.g. 0.60' : 'e.g. 450'}
-              value={rate}
-              onChange={(e) => setRate(e.target.value)}
-            />
-          </label>
-        </div>
-        <p className="muted small-text">
-          {type === 'percent'
-            ? 'Percent of the load rate from the rate confirmation (company drivers often 25–30%, owner-operators 85–90%).'
-            : type === 'per_mile'
-              ? 'You enter the miles for each load on the settlement and the pay is worked out.'
-              : 'The same amount for every load.'}
-        </p>
-        {type === 'per_mile' && (
-          <label className="row" style={{ gap: 8 }}>
-            <input type="checkbox" style={{ width: 'auto' }} checked={deadhead} onChange={(e) => setDeadhead(e.target.checked)} />
-            Pay deadhead (empty) miles too
-          </label>
-        )}
-        <label className="row" style={{ gap: 8 }}>
-          <input type="checkbox" style={{ width: 'auto' }} checked={showRate} onChange={(e) => setShowRate(e.target.checked)} />
-          Show each load's rate on the driver's statement (usual for owner-operators)
-        </label>
-        <div>
-          <b>Recurring deductions</b>
-          <p className="muted small-text">Taken on every settlement, e.g. insurance, ELD, escrow, trailer rental. You can still change them on each settlement.</p>
-        </div>
-        <datalist id="pay-ded">
-          {DEDUCTIONS.map((x) => (
-            <option key={x} value={x} />
-          ))}
-        </datalist>
-        {rec.map((x, i) => (
-          <div key={i} className="row">
-            <input
-              aria-label="Deduction name"
-              list="pay-ded"
-              placeholder="Name"
-              maxLength={120}
-              value={x.description}
-              onChange={(e) => setRec((xs) => xs.map((y, j) => (j === i ? { ...y, description: e.target.value } : y)))}
-            />
-            <input
-              aria-label="Deduction amount"
-              inputMode="decimal"
-              placeholder="Amount"
-              style={{ width: 120 }}
-              value={x.amount}
-              onChange={(e) => setRec((xs) => xs.map((y, j) => (j === i ? { ...y, amount: e.target.value } : y)))}
-            />
-            <button className="small" aria-label="Remove deduction" onClick={() => setRec((xs) => xs.filter((_, j) => j !== i))}>
-              Remove
-            </button>
-          </div>
-        ))}
-        {rec.length < 20 && (
-          <div>
-            <button className="small" onClick={() => setRec((xs) => [...xs, { description: '', amount: '' }])}>
-              + Recurring deduction
-            </button>
-          </div>
-        )}
+        <PayFields value={draft} onChange={setDraft} />
+        <p className="muted small-text">Changes apply to new settlements. Ones already created keep their numbers.</p>
         {err && <p className="error">{err}</p>}
         <div className="actions">
           <button className="ghost" onClick={onClose}>

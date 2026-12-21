@@ -630,6 +630,8 @@ export function LoadInvoiceButton({ load }: { load: Load }) {
     setOpen(data as Invoice)
   }
   if (!inv && !editable) return null
+  // Only delivered loads (the driver marked it Empty) can be invoiced
+  if (!inv && load.status !== 'Empty') return <span className="muted small-text">Invoice after delivery</span>
   return (
     <>
       {inv ? (
