@@ -16,6 +16,12 @@ export const DEFAULT_SETTINGS: Omit<InvoiceSettings, 'org_id'> = {
   factor_name: null,
   factor_email: null,
   next_bos_number: 1001,
+  factor_fee_pct: 0,
+  escrow_pct: 0,
+  disbursements: [
+    { name: 'ACH (next day)', fee: 0 },
+    { name: 'Wire (same day)', fee: 20 },
+  ],
 }
 
 export const LAYOUTS: { id: InvoiceSettings['layout']; label: string; hint: string }[] = [
@@ -696,6 +702,12 @@ export async function billOfSalePdf(
   doc.setFontSize(11)
   doc.setTextColor(...BURG)
   doc.text(`No. ${b.number}`, W - M, 94, { align: 'right' })
+  if (b.reference) {
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(9)
+    doc.setTextColor(...MUTED)
+    doc.text(`Reference: ${b.reference}`, W - M, 120, { align: 'right' })
+  }
   doc.setDrawColor(...BURG)
   doc.setLineWidth(1.5)
   doc.line(W - M - 40, 104, W - M, 104)

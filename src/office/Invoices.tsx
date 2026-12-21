@@ -200,6 +200,112 @@ function useBosPdf() {
   }
 }
 
+/* ---------------- Factoring fees on a bill of sale ---------------- */
+interface FeeDraft {
+  reference: string
+  disbursement: string
+  flat: string
+  feePct: string
+  escrowPct: string
+}
+const numOr0 = (t: string) => (t.trim() === '' ? 0 : Number(t))
+function feeCalc(total: number, d: FeeDraft) {
+  const r2 = (n: number) => Math.round(n * 100) / 100
+  const flat = r2(numOr0(d.flat))
+  const fee = r2((total * numOr0(d.feePct)) / 100)
+  const escrow = r2((total * numOr0(d.escrowPct)) / 100)
+  return { flat, fee, escrow, net: r2(total - flat - fee - escrow) }
+}
+function feeError(d: FeeDraft) {
+  const f = numOr0(d.flat)
+  const p = numOr0(d.feePct)
+  const e = numOr0(d.escrowPct)
+  if (![f, p, e].every(Number.isFinite) || f < 0 || p < 0 || e < 0) return 'Fees must be numbers, 0 or more.'
+  if (p > 100 || e > 100) return 'Percentages can be 100 at most.'
+  return null
+}
+const feeArgs = (id: string, d: FeeDraft) => ({
+  p_bos: id,
+  p_reference: d.reference,
+  p_disbursement: d.disbursement,
+  p_flat: numOr0(d.flat),
+  p_fee_pct: numOr0(d.feePct),
+  p_escrow_pct: numOr0(d.escrowPct),
+})
+
+function FeeFields({
+  value: d,
+  onChange,
+  options,
+  disabled,
+}: {
+  value: FeeDraft
+  onChange: (d: FeeDraft) => void
+  options: { name: string; fee: number }[]
+  disabled?: boolean
+}) {
+  const set = (p: Partial<FeeDraft>) => onChange({ ...d, ...p })
+  const names = options.map((o) => o.name)
+  return (
+    <div className="grid3">
+      <label>
+        Reference #
+        <input disabled={disabled} maxLength={60} placeholder="Optional" value={d.reference} onChange={(e) => set({ reference: e.target.value })} />
+      </label>
+      <label>
+        Disbursement of funds
+        <select
+          disabled={disabled}
+          value={d.disbursement}
+          onChange={(e) => {
+            const o = options.find((x) => x.name === e.target.value)
+            set({ disbursement: e.target.value, ...(o ? { flat: String(o.fee) } : {}) })
+          }}
+        >
+          <option value="">—</option>
+          {options.map((o) => (
+            <option key={o.name} value={o.name}>
+              {o.name} {money(o.fee)}
+            </option>
+          ))}
+          {d.disbursement && !names.includes(d.disbursement) && <option value={d.disbursement}>{d.disbursement}</option>}
+        </select>
+      </label>
+      <label>
+        Disbursement fee ($)
+        <input disabled={disabled} inputMode="decimal" value={d.flat} onChange={(e) => set({ flat: e.target.value })} />
+      </label>
+      <label>
+        Factoring fee (%)
+        <input disabled={disabled} inputMode="decimal" value={d.feePct} onChange={(e) => set({ feePct: e.target.value })} />
+      </label>
+      <label>
+        Escrow / reserve (%)
+        <input disabled={disabled} inputMode="decimal" value={d.escrowPct} onChange={(e) => set({ escrowPct: e.target.value })} />
+      </label>
+    </div>
+  )
+}
+
+function FeeSummary({ total, d }: { total: number; d: FeeDraft }) {
+  const c = feeCalc(total, d)
+  const row = (k: string, v: string, strong = false) => (
+    <div className="row between">
+      <span className={strong ? '' : 'muted'}>{strong ? <b>{k}</b> : k}</span>
+      {strong ? <b style={{ fontSize: 20, color: 'var(--burg)' }}>{v}</b> : <span>{v}</span>}
+    </div>
+  )
+  return (
+    <div className="card pad" style={{ marginLeft: 'auto', minWidth: 300 }}>
+      {row('Total', money(total))}
+      {row(`Disbursement fee${d.disbursement ? ` (${d.disbursement})` : ''}`, `${c.flat ? '−' : ''}${money(c.flat)}`)}
+      {row(`Factoring fee (${numOr0(d.feePct) || 0}%)`, `${c.fee ? '−' : ''}${money(c.fee)}`)}
+      {row(`Escrow (${numOr0(d.escrowPct) || 0}%)`, `${c.escrow ? '−' : ''}${money(c.escrow)}`)}
+      <div style={{ borderTop: '1px solid var(--line)', marginTop: 6, paddingTop: 6 }}>{row('Expected deposit', money(c.net), true)}</div>
+    </div>
+  )
+}
+
 export function NewBillOfSale({
   invoices,
   loadOf,
@@ -222,8 +328,20 @@ export function NewBillOfSale({
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const total = invoices.reduce((a, i) => a + Number(i.total), 0)
+  // Fees start from the carrier's defaults (Invoice settings) until changed here
+  const first = settings.disbursements[0]
+  const [fees, setFees] = useState<FeeDraft | null>(null)
+  const feeValue: FeeDraft = fees ?? {
+    reference: '',
+    disbursement: first?.name ?? '',
+    flat: String(first?.fee ?? 0),
+    feePct: String(Number(settings.factor_fee_pct) || 0),
+    escrowPct: String(Number(settings.escrow_pct) || 0),
+  }
   async function create(e: FormEvent) {
     e.preventDefault()
+    const fe = feeError(feeValue)
+    if (fe) return setErr(fe)
     setBusy(true)
     setErr(null)
     const { data, error } = await supabase.rpc('create_bill_of_sale', { p_invoices: invoices.map((i) => i.id), p_factor: factor })
@@ -231,8 +349,12 @@ export function NewBillOfSale({
       setBusy(false)
       return setErr(errorMessage(error))
     }
+    let bos = data as BillOfSale
+    const set = await supabase.rpc('bos_set_fees', feeArgs(bos.id, feeValue))
+    if (set.error) setErr(`Bill of sale created, but the fees weren't saved: ${errorMessage(set.error)}`)
+    else bos = set.data as BillOfSale
     try {
-      await makePdf(data as BillOfSale, invoices, loadOf)
+      await makePdf(bos, invoices, loadOf)
     } catch (e2) {
       setErr(errorMessage(e2))
     }
@@ -240,7 +362,7 @@ export function NewBillOfSale({
     onDone()
   }
   return (
-    <Modal title="Create bill of sale" onClose={onClose}>
+    <Modal title="Create bill of sale" onClose={onClose} wide>
       <form className="stack" onSubmit={create}>
         <p>
           <b>{invoices.length}</b> invoice{invoices.length > 1 ? 's' : ''} totaling <b>{money(total)}</b>:{' '}
@@ -250,6 +372,8 @@ export function NewBillOfSale({
           Factoring company (sold to)
           <input required maxLength={120} placeholder="e.g. RTS Financial" value={factor} onChange={(e) => setFactor(e.target.value)} />
         </label>
+        <FeeFields value={feeValue} onChange={setFees} options={settings.disbursements} />
+        <FeeSummary total={total} d={feeValue} />
         <p className="muted small-text">
           Creates the next bill of sale number and downloads the PDF with your company header, every invoice and the total.
           These invoices can't go on another bill of sale. Check the wording with your factoring company; some require their own form.
@@ -325,6 +449,7 @@ export function BillsOfSale({
                 <th>Date</th>
                 <th>Invoices</th>
                 <th style={{ textAlign: 'right' }}>Total</th>
+                <th style={{ textAlign: 'right' }}>Expected deposit</th>
                 <th>Status</th>
                 <th></th>
               </tr>
@@ -334,12 +459,19 @@ export function BillsOfSale({
                 <tr key={b.id} className="click" onClick={() => setOpenId(b.id)}>
                   <td>
                     <b>{b.number}</b>
+                    {b.reference && <span className="muted small-text"> · ref {b.reference}</span>}
                     {b.notes && <div className="muted small-text">{b.notes}</div>}
                   </td>
                   <td>{b.factor_name}</td>
                   <td className="small-text nowrap">{new Date(b.created_at).toLocaleDateString()}</td>
                   <td>{b.invoice_count}</td>
                   <td style={{ textAlign: 'right' }}>{money(Number(b.total))}</td>
+                  <td style={{ textAlign: 'right' }}>
+                    {b.status === 'Void' ? '—' : money(Number(b.net_amount ?? b.total))}
+                    {b.status !== 'Void' && b.net_amount != null && Number(b.total) !== Number(b.net_amount) && (
+                      <div className="muted small-text">fees {money(Number(b.total) - Number(b.net_amount))}</div>
+                    )}
+                  </td>
                   <td>
                     <BosPill b={b} />
                     {b.paid_at && <div className="muted small-text">{new Date(b.paid_at).toLocaleDateString()}</div>}
@@ -398,12 +530,33 @@ function BosDetail({
   const [err, setErr] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const [removing, setRemoving] = useState<Invoice | null>(null)
+  const settings = useInvoiceSettings()
+  const feeOf = (x: BillOfSale): FeeDraft => ({
+    reference: x.reference ?? '',
+    disbursement: x.disbursement ?? '',
+    flat: String(Number(x.flat_fee)),
+    feePct: String(Number(x.fee_pct)),
+    escrowPct: String(Number(x.escrow_pct)),
+  })
+  const [fees, setFees] = useState<FeeDraft>(() => feeOf(b))
+  const feesEdited = JSON.stringify(feeArgs(b.id, fees)) !== JSON.stringify(feeArgs(b.id, feeOf(b)))
+  const [q, setQ] = useState('')
+  const [notesDraft, setNotesDraft] = useState<Record<string, string>>({})
+  async function saveNote(i: Invoice) {
+    const v = notesDraft[i.id]
+    if (v === undefined || v.trim() === (i.bos_note ?? '')) return
+    await run(() => supabase.rpc('bos_note', { p_invoice: i.id, p_note: v }), `Note saved on ${i.number}.`)
+  }
   const [reason, setReason] = useState(REMOVE_REASONS[0])
   const [otherReason, setOtherReason] = useState('')
-  const rows = invoices
+  const all = invoices
     .filter((i) => i.bill_of_sale_id === b.id)
     .sort((a, c) => a.number.localeCompare(c.number, undefined, { numeric: true }))
-  const paid = rows.filter((i) => i.status === 'Paid')
+  const qq = q.trim().toLowerCase()
+  const rows = qq
+    ? all.filter((i) => [i.number, loadOf(i.load_id)?.load_no, loadOf(i.load_id)?.ref, i.bill_to_name].some((x) => x?.toLowerCase().includes(qq)))
+    : all
+  const paid = all.filter((i) => i.status === 'Paid')
   const targets = bills.filter((x) => x.id !== b.id && x.status === 'Pending')
   const live = b.status !== 'Void' && !readOnly
   const edited = factor.trim() !== b.factor_name || (notes.trim() || null) !== (b.notes ?? null)
@@ -469,17 +622,47 @@ function BosDetail({
           </div>
         )}
 
-        {rows.length === 0 ? (
+        {b.status !== 'Void' && (
+          <div className="row" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
+            <div className="stack" style={{ flex: '1 1 420px' }}>
+              <FeeFields value={fees} onChange={setFees} options={settings.disbursements} disabled={!live} />
+              {live && feesEdited && (
+                <div>
+                  <button
+                    className="small primary"
+                    disabled={busy}
+                    onClick={() => {
+                      const fe = feeError(fees)
+                      if (fe) return setErr(fe)
+                      void run(() => supabase.rpc('bos_set_fees', feeArgs(b.id, fees)), 'Fees saved.')
+                    }}
+                  >
+                    Save fees
+                  </button>
+                </div>
+              )}
+            </div>
+            <FeeSummary total={Number(b.total)} d={fees} />
+          </div>
+        )}
+
+        {all.length > 3 && (
+          <input aria-label="Search by load number" placeholder="Search by load #, invoice # or broker" value={q} onChange={(e) => setQ(e.target.value)} />
+        )}
+        {all.length === 0 ? (
           <Empty>{b.status === 'Void' ? 'This bill of sale was voided; its invoices went back to Ready to factor.' : 'No invoices left on this bill of sale.'}</Empty>
+        ) : rows.length === 0 ? (
+          <Empty>No load matches “{q}”.</Empty>
         ) : (
           <div className="card table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Invoice</th>
                   <th>Load</th>
-                  <th>Bill to</th>
+                  <th>Broker</th>
+                  <th>Delivered</th>
                   <th style={{ textAlign: 'right' }}>Amount</th>
+                  <th>Notes</th>
                   <th>Status</th>
                   {live && <th></th>}
                 </tr>
@@ -489,15 +672,32 @@ function BosDetail({
                   const l = loadOf(i.load_id)
                   return (
                     <tr key={i.id}>
-                      <td>
-                        <b>{i.number}</b>
+                      <td className="nowrap">
+                        <b>{l?.load_no}</b>
+                        <div className="muted small-text">
+                          {i.number}
+                          {l?.ref ? ` · ${l.ref}` : ''}
+                        </div>
                         {i.factor_note && <div className="muted small-text">{i.factor_note}</div>}
                       </td>
-                      <td className="nowrap">
-                        {l?.load_no} <span className="muted small-text">{l?.ref}</span>
-                      </td>
                       <td>{i.bill_to_name}</td>
+                      <td className="nowrap small-text">{l?.delivery_date ? fmtDay(l.delivery_date) : ''}</td>
                       <td style={{ textAlign: 'right' }}>{money(Number(i.total))}</td>
+                      <td style={{ minWidth: 160 }}>
+                        {live ? (
+                          <input
+                            aria-label={`Note for ${l?.load_no ?? i.number}`}
+                            maxLength={200}
+                            placeholder="Add a note"
+                            value={notesDraft[i.id] ?? i.bos_note ?? ''}
+                            onChange={(e) => setNotesDraft((x) => ({ ...x, [i.id]: e.target.value }))}
+                            onBlur={() => void saveNote(i)}
+                            onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+                          />
+                        ) : (
+                          <span className="small-text">{i.bos_note}</span>
+                        )}
+                      </td>
                       <td>
                         <span className={i.status === 'Paid' ? 'pill ok' : 'pill warn'}>{i.status === 'Paid' ? 'Paid' : 'Pending'}</span>
                       </td>
@@ -577,7 +777,7 @@ function BosDetail({
           </div>
         )}
 
-        {b.status === 'Pending' && rows.length > 0 && paid.length === rows.length && live && (
+        {b.status === 'Pending' && all.length > 0 && paid.length === all.length && live && (
           <p className="notice">Every invoice on it is paid. Mark the bill of sale paid to close it.</p>
         )}
         {err && <p className="error">{err}</p>}
@@ -585,7 +785,7 @@ function BosDetail({
 
         <div className="actions" style={{ flexWrap: 'wrap' }}>
           {b.status !== 'Void' && (
-            <button className="ghost" onClick={() => void makePdf(b, rows, loadOf).catch((e) => setErr(errorMessage(e)))}>
+            <button className="ghost" onClick={() => void makePdf(b, all, loadOf).catch((e) => setErr(errorMessage(e)))}>
               Download PDF
             </button>
           )}
@@ -603,7 +803,7 @@ function BosDetail({
               Mark pending
             </button>
           )}
-          {live && b.status === 'Pending' && rows.length > 0 && (
+          {live && b.status === 'Pending' && all.length > 0 && (
             <button className="primary" disabled={busy} onClick={() => void setStatus('Paid', `${b.number} marked paid, with all its invoices.`)}>
               Mark bill of sale paid
             </button>
@@ -1074,7 +1274,16 @@ export function InvoiceSettingsCard() {
       layout: f.layout,
       factor_name: clean(f.factor_name),
       factor_email: clean(f.factor_email),
+      factor_fee_pct: Number(f.factor_fee_pct) || 0,
+      escrow_pct: Number(f.escrow_pct) || 0,
+      disbursements: f.disbursements
+        .filter((d) => d.name.trim())
+        .map((d) => ({ name: d.name.trim().slice(0, 60), fee: Math.round((Number(d.fee) || 0) * 100) / 100 })),
       updated_at: new Date().toISOString(),
+    }
+    if ([row.factor_fee_pct, row.escrow_pct].some((x) => x < 0 || x > 100) || row.disbursements.some((d) => d.fee < 0)) {
+      setBusy(false)
+      return setErr('Factoring fee and escrow must be between 0 and 100%, and disbursement fees 0 or more.')
     }
     const { error } = await supabase.from('invoice_settings').upsert(row)
     setBusy(false)
@@ -1143,6 +1352,52 @@ export function InvoiceSettingsCard() {
           Factoring company email
           <input type="email" maxLength={120} {...txt('factor_email')} />
         </label>
+        <div className="grid2">
+          <label>
+            Factoring fee (%)
+            <input
+              type="number" min={0} max={100} step="0.01" disabled={!isOwner}
+              value={f.factor_fee_pct ?? 0}
+              onChange={(e) => setF((x) => ({ ...x, factor_fee_pct: e.target.value === '' ? 0 : Number(e.target.value) }))}
+            />
+          </label>
+          <label>
+            Escrow / reserve (%)
+            <input
+              type="number" min={0} max={100} step="0.01" disabled={!isOwner}
+              value={f.escrow_pct ?? 0}
+              onChange={(e) => setF((x) => ({ ...x, escrow_pct: e.target.value === '' ? 0 : Number(e.target.value) }))}
+            />
+          </label>
+          <small className="muted" style={{ gridColumn: '1 / -1' }}>Defaults for new bills of sale. You can change them on each one.</small>
+        </div>
+        <div className="stack" style={{ gap: 6 }}>
+          <b className="small-text">Disbursement of funds (first one is the default)</b>
+          {f.disbursements.map((d, i) => (
+            <div key={i} className="row">
+              <input
+                aria-label="Disbursement name" maxLength={60} disabled={!isOwner} placeholder="e.g. Wire (same day)" value={d.name}
+                onChange={(e) => setF((x) => ({ ...x, disbursements: x.disbursements.map((y, j) => (j === i ? { ...y, name: e.target.value } : y)) }))}
+              />
+              <input
+                aria-label="Disbursement fee" type="number" min={0} step="0.01" style={{ width: 110 }} disabled={!isOwner} value={d.fee}
+                onChange={(e) => setF((x) => ({ ...x, disbursements: x.disbursements.map((y, j) => (j === i ? { ...y, fee: Number(e.target.value) } : y)) }))}
+              />
+              {isOwner && (
+                <button type="button" className="small" aria-label="Remove option" onClick={() => setF((x) => ({ ...x, disbursements: x.disbursements.filter((_, j) => j !== i) }))}>
+                  Remove
+                </button>
+              )}
+            </div>
+          ))}
+          {isOwner && f.disbursements.length < 10 && (
+            <div>
+              <button type="button" className="small" onClick={() => setF((x) => ({ ...x, disbursements: [...x.disbursements, { name: '', fee: 0 }] }))}>
+                + Option
+              </button>
+            </div>
+          )}
+        </div>
         <label>
           Default note on invoices
           <textarea rows={2} maxLength={1000} {...txt('notes')} />

@@ -271,6 +271,12 @@ export interface InvoiceSettings {
   factor_name: string | null
   factor_email: string | null
   next_bos_number: number
+  /** Factoring fee % taken by the factor (default for new bills of sale) */
+  factor_fee_pct: number
+  /** Escrow / reserve % the factor holds back */
+  escrow_pct: number
+  /** Ways the factor sends the money and their flat fee; the first is the default */
+  disbursements: { name: string; fee: number }[]
 }
 export interface BillOfSale {
   id: string
@@ -282,6 +288,15 @@ export interface BillOfSale {
   status: 'Pending' | 'Paid' | 'Void'
   paid_at: string | null
   notes: string | null
+  reference: string | null
+  disbursement: string | null
+  flat_fee: number
+  fee_pct: number
+  escrow_pct: number
+  fee_amount: number
+  escrow_amount: number
+  /** Expected deposit: total - flat fee - factoring fee - escrow */
+  net_amount: number
   created_by: string | null
   created_at: string
 }
@@ -308,6 +323,8 @@ export interface Invoice {
   paid_at: string | null
   voided_at: string | null
   bill_of_sale_id: string | null
+  /** Note on this load within its bill of sale */
+  bos_note?: string | null
   /** Why it came off a bill of sale, e.g. "Held by factoring company (BOS-1001)" */
   factor_note?: string | null
   created_by: string | null

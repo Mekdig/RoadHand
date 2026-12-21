@@ -83,8 +83,12 @@ export function Factoring() {
           <b style={{ fontSize: 22 }}>{money(sum(ready))}</b>
         </div>
         <div className="card pad" style={{ minWidth: 190 }}>
+          <div className="muted small-text">Escrow held by the factor</div>
+          <b style={{ fontSize: 22 }}>{money(bills.filter((b) => b.status !== 'Void').reduce((a, b) => a + Number(b.escrow_amount ?? 0), 0))}</b>
+        </div>
+        <div className="card pad" style={{ minWidth: 190 }}>
           <div className="muted small-text">Waiting on the factor ({pendingBills.length} {pendingBills.length === 1 ? 'bill' : 'bills'} of sale)</div>
-          <b style={{ fontSize: 22 }}>{money(pendingBills.reduce((a, b) => a + Number(b.total), 0))}</b>
+          <b style={{ fontSize: 22 }}>{money(pendingBills.reduce((a, b) => a + Number(b.net_amount ?? b.total), 0))}</b>
         </div>
         <div className="card pad" style={{ minWidth: 190 }}>
           <div className="muted small-text">Factored this month ({thisMonth.length} {thisMonth.length === 1 ? 'bill' : 'bills'} of sale)</div>
