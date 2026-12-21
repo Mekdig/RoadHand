@@ -275,6 +275,8 @@ export interface InvoiceSettings {
   factor_fee_pct: number
   /** Escrow / reserve % the factor holds back */
   escrow_pct: number
+  /** Next pay period (settlement run) number */
+  next_run_number?: number
   /** Ways the factor sends the money and their flat fee; the first is the default */
   disbursements: { name: string; fee: number }[]
 }
@@ -343,7 +345,10 @@ export interface DriverPay {
   org_id: string
   pay_type: PayType
   pay_rate: number
-  recurring: { description: string; amount: number }[]
+  /** Deductions for every settlement; auto=false means add with one click instead */
+  recurring: { description: string; amount: number; auto?: boolean }[]
+  /** Owner-operator: paid as the truck (truck net pay) */
+  owner_operator: boolean
   /** Per-mile pay also covers deadhead miles (no longer used) */
   pay_deadhead: boolean
   /** Dispatch fee taken off the load rate before percent pay */
@@ -370,6 +375,8 @@ export interface SettlementLine {
   rate?: number | null
   pickup_date?: string | null
   delivery_date?: string | null
+  /** Extra pay that is a reimbursement (non-taxable), e.g. lumper paid by the driver */
+  nontaxable?: boolean
   /** Date of an extra pay or deduction line */
   date?: string | null
   note?: string | null
@@ -392,6 +399,7 @@ export interface Settlement {
   dispatch_fee_pct: number
   pay_due: string | null
   truck: string | null
+  run_id: string | null
   lines: SettlementLine[]
   gross: number
   deductions: number
@@ -399,6 +407,20 @@ export interface Settlement {
   notes: string | null
   issued_at: string | null
   paid_at: string | null
+  created_by: string | null
+  created_at: string
+}
+
+export interface SettlementRun {
+  id: string
+  org_id: string
+  number: number
+  period_start: string
+  period_end: string
+  status: 'Open' | 'Posted'
+  notes: string | null
+  posted_at: string | null
+  posted_by: string | null
   created_by: string | null
   created_at: string
 }

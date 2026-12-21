@@ -327,3 +327,8 @@ button.dash-tile:hover { border-color: var(--burg); }
 .dash-timeline button.link, .dash-driver button.link { color: var(--fg); text-align: start; padding: 0; }
 .dash-timeline button.link b { color: var(--burg); }
 .dash-driver button.link:hover, .dash-timeline button.link:hover { text-decoration: underline; }
+
+/* Wide money grids (pay periods): tighter cells, headers may wrap */
+table.dense th, table.dense td { padding: 8px 6px; }
+table.dense th { white-space: normal; vertical-align: bottom; }
+table.dense td { white-space: nowrap; }

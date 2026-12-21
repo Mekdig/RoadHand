@@ -819,8 +819,37 @@ export async function billOfSalePdf(
 
 /** Driver pay statement. Same header style as the bill of sale. */
 export async function settlementPdf(st: Settlement, driverName: string, s: Settings, carrierName: string, ytd?: number) {
+  return settlementsPdf([{ st, driverName, ytd }], s, carrierName)
+}
+
+/** Several pay statements in one PDF (e.g. every driver in a pay period), each starting on a new page */
+export async function settlementsPdf(items: { st: Settlement; driverName: string; ytd?: number }[], s: Settings, carrierName: string) {
   const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
   const doc = new jsPDF({ unit: 'pt', format: 'letter' })
+  const ranges: { from: number; to: number; label: string }[] = []
+  items.forEach((it, i) => {
+    if (i > 0) doc.addPage()
+    const from = doc.getNumberOfPages()
+    drawSettlement(doc, autoTable, it.st, it.driverName, s, carrierName, it.ytd)
+    ranges.push({ from, to: doc.getNumberOfPages(), label: `Settlement ${it.st.number}  ·  ${it.driverName}` })
+  })
+  const company = s.company_name || carrierName
+  const H = doc.internal.pageSize.getHeight()
+  const W = doc.internal.pageSize.getWidth()
+  for (const r of ranges) {
+    for (let i = r.from; i <= r.to; i++) {
+      doc.setPage(i)
+      doc.setFont('helvetica', 'normal')
+      doc.setFontSize(8)
+      doc.setTextColor(128, 120, 124)
+      const n = r.to - r.from + 1
+      doc.text(`${company}  ·  ${r.label}${n > 1 ? `  ·  Page ${i - r.from + 1} of ${n}` : ''}`, W / 2, H - 30, { align: 'center' })
+    }
+  }
+  return doc.output('blob')
+}
+
+function drawSettlement(doc: Doc, autoTable: AutoTable, st: Settlement, driverName: string, s: Settings, carrierName: string, ytd?: number) {
   const W = doc.internal.pageSize.getWidth()
   const H = doc.internal.pageSize.getHeight()
   const M = 44
@@ -968,7 +997,7 @@ export async function settlementPdf(st: Settlement, driverName: string, s: Setti
       ...base,
       startY: y,
       head: [[title, 'DATE', 'NOTES', { content: 'AMOUNT', styles: R }]],
-      body: xs.map((l) => [l.description, short(l.date), l.note ?? '', (neg ? '-' : '') + money(Number(l.amount))]),
+      body: xs.map((l) => [l.description + (l.nontaxable ? ' (reimbursement)' : ''), short(l.date), l.note ?? '', (neg ? '-' : '') + money(Number(l.amount))]),
       foot: [[{ content: label, colSpan: 3, styles: R }, { content: (neg ? '-' : '') + money(sumOf(xs)), styles: R }]],
       columnStyles: { 1: { cellWidth: 64 }, 3: { halign: 'right', cellWidth: 80 } },
     })
@@ -1015,13 +1044,4 @@ export async function settlementPdf(st: Settlement, driverName: string, s: Setti
     doc.text(doc.splitTextToSize(st.notes.replace(/\s*→\s*/g, ' to '), W - 2 * M - bw - 20), M, y + 28)
   }
 
-  const pages = doc.getNumberOfPages()
-  for (let i = 1; i <= pages; i++) {
-    doc.setPage(i)
-    doc.setFont('helvetica', 'normal')
-    doc.setFontSize(8)
-    doc.setTextColor(...MUTED)
-    doc.text(`${company}  ·  Settlement ${st.number}  ·  ${driverName}${pages > 1 ? `  ·  Page ${i} of ${pages}` : ''}`, W / 2, H - 30, { align: 'center' })
-  }
-  return doc.output('blob')
 }
