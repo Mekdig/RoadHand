@@ -18,6 +18,7 @@ export const DEFAULT_SETTINGS: Omit<InvoiceSettings, 'org_id'> = {
 export const LAYOUTS: { id: InvoiceSettings['layout']; label: string; hint: string }[] = [
   { id: 'classic', label: 'Classic', hint: 'Color accents, company on the left, details on the right' },
   { id: 'modern', label: 'Modern', hint: 'Bold color header with the amount due up front' },
+  { id: 'route', label: 'Route', hint: 'Light and airy, with a pickup-to-delivery trip line' },
   { id: 'simple', label: 'Simple', hint: 'Black and white, compact, best for printing and fax' },
 ]
 
@@ -219,6 +220,218 @@ function modern(doc: Doc, autoTable: AutoTable, inv: Invoice, load: Load, s: Set
   stamp(doc, inv)
 }
 
+/** "1200 Commerce St, Dallas, TX 75202" -> "Dallas, TX" */
+function cityState(addr: string) {
+  const m = addr.match(/([A-Za-z.' -]+),\s*([A-Z]{2})\b(?:\s*\d{5})?\s*$/)
+  return m ? `${m[1].trim()}, ${m[2]}` : addr.split(',').slice(-2).join(',').trim() || addr
+}
+
+/* ---------- Route: light, airy, trip line ---------- */
+function route(doc: Doc, autoTable: AutoTable, inv: Invoice, load: Load, s: Settings, carrierName: string) {
+  const P = parts(inv, load, s, carrierName)
+  const W = doc.internal.pageSize.getWidth()
+  const H = doc.internal.pageSize.getHeight()
+  const M = 52
+  const ROSE: [number, number, number] = [250, 244, 245]
+  const INK: [number, number, number] = [34, 34, 38]
+  const MUTED: [number, number, number] = [128, 120, 124]
+
+  // Thin accent stripe down the left edge
+  doc.setFillColor(...BURG)
+  doc.rect(0, 0, 7, H, 'F')
+
+  // Header: logo + company (left), title (right)
+  let y = 46
+  const lh = logoBox(doc, s, M, y, 120, 46)
+  let cy = lh ? y + lh + 16 : y + 10
+  doc.setTextColor(...INK)
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(14)
+  doc.text(P.company, M, cy)
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(8.5)
+  doc.setTextColor(...MUTED)
+  cy += 14
+  for (const l of P.companyLines) {
+    doc.text(l, M, cy)
+    cy += 11
+  }
+  doc.setTextColor(...INK)
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(32)
+  doc.text('Invoice', W - M, 74, { align: 'right' })
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(11)
+  doc.setTextColor(...BURG)
+  doc.text(`No. ${inv.number}`, W - M, 94, { align: 'right' })
+  doc.setDrawColor(...BURG)
+  doc.setLineWidth(1.5)
+  doc.line(W - M - 40, 104, W - M, 104)
+
+  // Trip line card
+  y = Math.max(cy, 112) + 18
+  const cardH = 86
+  doc.setFillColor(...ROSE)
+  doc.roundedRect(M, y, W - 2 * M, cardH, 10, 10, 'F')
+  const x1 = M + 34
+  const x2 = W - M - 34
+  const ly = y + 40
+  doc.setDrawColor(...BURG)
+  doc.setLineWidth(1.4)
+  doc.setLineDashPattern([4, 4], 0)
+  doc.line(x1 + 8, ly, x2 - 14, ly)
+  doc.setLineDashPattern([], 0)
+  doc.setFillColor(255, 255, 255)
+  doc.circle(x1, ly, 6, 'FD')
+  doc.setFillColor(...BURG)
+  doc.circle(x1, ly, 2.6, 'F')
+  doc.triangle(x2 - 14, ly - 5, x2 - 14, ly + 5, x2 - 6, ly, 'F')
+  doc.circle(x2, ly, 6, 'F')
+  // Little semi-truck mark in the middle of the line, heading toward delivery
+  const tx = (x1 + x2) / 2
+  doc.setFillColor(255, 255, 255)
+  doc.roundedRect(tx - 28, ly - 12, 56, 24, 12, 12, 'F')
+  doc.setFillColor(...BURG)
+  doc.roundedRect(tx - 18, ly - 8, 21, 11, 1.2, 1.2, 'F') // trailer
+  doc.rect(tx + 4.5, ly - 4.5, 7, 7.5, 'F') // cab body
+  doc.triangle(tx + 11.5, ly - 4.5, tx + 11.5, ly + 3, tx + 14.5, ly + 3, 'F') // sloped nose
+  doc.rect(tx - 18, ly + 3, 32.5, 1.6, 'F') // chassis
+  doc.setFillColor(255, 255, 255)
+  doc.rect(tx + 8, ly - 3.2, 3, 2.8, 'F') // window
+  doc.setDrawColor(255, 255, 255)
+  doc.setLineWidth(0.9)
+  doc.setFillColor(...BURG)
+  for (const wx of [tx - 13, tx - 8, tx + 9.5]) doc.circle(wx, ly + 5.6, 2.3, 'FD') // wheels
+  // Labels
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(7.5)
+  doc.setTextColor(...MUTED)
+  doc.text('PICKUP', x1 - 6, y + 20)
+  doc.text('DELIVERY', x2 + 6, y + 20, { align: 'right' })
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(11)
+  doc.setTextColor(...INK)
+  doc.text(cityState(load.origin), x1 - 6, ly + 22)
+  doc.text(cityState(load.dest), x2 + 6, ly + 22, { align: 'right' })
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(8.5)
+  doc.setTextColor(...MUTED)
+  if (load.pickup_date) doc.text(day(load.pickup_date), x1 - 6, ly + 34)
+  if (load.delivery_date) doc.text(day(load.delivery_date), x2 + 6, ly + 34, { align: 'right' })
+  doc.text(`Load ${load.load_no}${load.ref ? ` · Ref ${load.ref}` : ''}`, tx, ly + 34, { align: 'center' })
+
+  // Bill to | dates | amount due
+  y += cardH + 30
+  const col = (W - 2 * M) / 3
+  const label = (t: string, x: number, yy: number, align: 'left' | 'right' = 'left') => {
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(7.5)
+    doc.setTextColor(...MUTED)
+    doc.text(t, x, yy, { align })
+  }
+  label('BILLED TO', M, y)
+  doc.setTextColor(...INK)
+  doc.setFontSize(9.5)
+  let by = y + 15
+  P.bill.forEach((l, i) => {
+    doc.setFont('helvetica', i === 0 ? 'bold' : 'normal')
+    const w = doc.splitTextToSize(l, col - 12)
+    doc.text(w, M, by)
+    by += 12 * w.length
+  })
+  label('INVOICE DATE', M + col, y)
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(10)
+  doc.setTextColor(...INK)
+  doc.text(day(inv.issue_date), M + col, y + 15)
+  label('DUE DATE', M + col, y + 36)
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(10)
+  doc.setTextColor(...INK)
+  doc.text(day(inv.due_date), M + col, y + 51)
+  label('AMOUNT DUE', W - M, y, 'right')
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(24)
+  doc.setTextColor(...BURG)
+  doc.text(P.total, W - M, y + 26, { align: 'right' })
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(8.5)
+  doc.setTextColor(...MUTED)
+  doc.text(`Due ${day(inv.due_date)}`, W - M, y + 42, { align: 'right' })
+
+  // Charges
+  autoTable(doc, {
+    startY: Math.max(by, y + 60) + 18,
+    head: [['DESCRIPTION', { content: 'AMOUNT', styles: { halign: 'right' } }]],
+    body: P.rows,
+    theme: 'plain',
+    styles: { fontSize: 10, cellPadding: { top: 9, bottom: 9, left: 2, right: 2 }, textColor: INK },
+    headStyles: { textColor: BURG, fontStyle: 'bold', fontSize: 7.5 },
+    columnStyles: { 1: { halign: 'right', cellWidth: 130 } },
+    margin: { left: M, right: M },
+    didDrawCell: (d) => {
+      if (d.section === 'head' && d.column.index === 0) {
+        doc.setDrawColor(...BURG)
+        doc.setLineWidth(1)
+        doc.line(M, d.cell.y + d.cell.height, W - M, d.cell.y + d.cell.height)
+      }
+      if (d.section === 'body' && d.column.index === 0) {
+        doc.setDrawColor(236, 228, 230)
+        doc.setLineWidth(0.6)
+        doc.line(M, d.cell.y + d.cell.height, W - M, d.cell.y + d.cell.height)
+      }
+    },
+  })
+  y = lastY(doc) + 22
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(9)
+  doc.setTextColor(...MUTED)
+  doc.text('Total due', W - M - 150, y)
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(16)
+  doc.setTextColor(...BURG)
+  doc.text(P.total, W - M, y + 2, { align: 'right' })
+  doc.setDrawColor(...BURG)
+  doc.setLineWidth(2)
+  doc.line(W - M - 150, y + 10, W - M, y + 10)
+
+  // Remit + notes in a soft box
+  y += 40
+  if (s.remit_to || inv.notes) {
+    const text: string[] = []
+    if (s.remit_to) text.push(...doc.splitTextToSize(s.remit_to, W - 2 * M - 32))
+    const notes = inv.notes ? doc.splitTextToSize(inv.notes, W - 2 * M - 32) : []
+    const h = 24 + (s.remit_to ? 14 + text.length * 12 : 0) + notes.length * 12 + 6
+    doc.setFillColor(...ROSE)
+    doc.roundedRect(M, y, W - 2 * M, h, 8, 8, 'F')
+    let ny = y + 20
+    if (s.remit_to) {
+      label('PLEASE REMIT PAYMENT TO', M + 16, ny)
+      doc.setFont('helvetica', 'normal')
+      doc.setFontSize(9)
+      doc.setTextColor(...INK)
+      doc.text(text, M + 16, ny + 14)
+      ny += 14 + text.length * 12 + 8
+    }
+    if (notes.length) {
+      doc.setFont('helvetica', 'italic')
+      doc.setFontSize(9)
+      doc.setTextColor(...MUTED)
+      doc.text(notes, M + 16, ny)
+    }
+  }
+
+  // Footer
+  doc.setDrawColor(...BURG)
+  doc.setLineWidth(1.5)
+  doc.line(W / 2 - 20, H - 46, W / 2 + 20, H - 46)
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(8)
+  doc.setTextColor(...MUTED)
+  doc.text(`${P.company}  ·  Invoice ${inv.number}`, W / 2, H - 32, { align: 'center' })
+  stamp(doc, inv)
+}
+
 /* ---------- Simple: black and white, compact ---------- */
 function simple(doc: Doc, autoTable: AutoTable, inv: Invoice, load: Load, s: Settings, carrierName: string) {
   const P = parts(inv, load, s, carrierName)
@@ -290,8 +503,9 @@ function simple(doc: Doc, autoTable: AutoTable, inv: Invoice, load: Load, s: Set
 export async function invoicePdf(inv: Invoice, load: Load, s: Omit<InvoiceSettings, 'org_id'>, carrierName: string) {
   const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
   const doc = new jsPDF({ unit: 'pt', format: 'letter' })
-  if (s.layout === 'modern' || s.layout === 'simple') {
-    ;(s.layout === 'modern' ? modern : simple)(doc, autoTable, inv, load, s, carrierName)
+  const other = { modern, route, simple }[s.layout as 'modern' | 'route' | 'simple']
+  if (other) {
+    other(doc, autoTable, inv, load, s, carrierName)
     return doc.output('blob')
   }
   const W = doc.internal.pageSize.getWidth()
