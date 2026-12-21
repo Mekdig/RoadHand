@@ -64,6 +64,8 @@ export interface Load {
   dock: string | null
   commodity: string | null
   weight: string | null
+  /** Loaded miles, for per-mile pay */
+  loaded_miles?: number | null
   status: LoadStatus
   created_at: string
   originals_received_at: string | null
@@ -269,6 +271,14 @@ export interface InvoiceSettings {
   factor_name: string | null
   factor_email: string | null
   next_bos_number: number
+  /** Factoring fee % taken by the factor (default for new bills of sale) */
+  factor_fee_pct: number
+  /** Escrow / reserve % the factor holds back */
+  escrow_pct: number
+  /** Next pay period (settlement run) number */
+  next_run_number?: number
+  /** Ways the factor sends the money and their flat fee; the first is the default */
+  disbursements: { name: string; fee: number }[]
 }
 export interface BillOfSale {
   id: string
@@ -280,6 +290,15 @@ export interface BillOfSale {
   status: 'Pending' | 'Paid' | 'Void'
   paid_at: string | null
   notes: string | null
+  reference: string | null
+  disbursement: string | null
+  flat_fee: number
+  fee_pct: number
+  escrow_pct: number
+  fee_amount: number
+  escrow_amount: number
+  /** Expected deposit: total - flat fee - factoring fee - escrow */
+  net_amount: number
   created_by: string | null
   created_at: string
 }
@@ -306,8 +325,108 @@ export interface Invoice {
   paid_at: string | null
   voided_at: string | null
   bill_of_sale_id: string | null
+  /** Note on this load within its bill of sale */
+  bos_note?: string | null
   /** Why it came off a bill of sale, e.g. "Held by factoring company (BOS-1001)" */
   factor_note?: string | null
+  created_by: string | null
+  created_at: string
+}
+
+export type PayType = 'percent' | 'per_mile' | 'flat'
+export const PAY_TYPES: { id: PayType; label: string; unit: string }[] = [
+  { id: 'percent', label: 'Percent of load rate', unit: '%' },
+  { id: 'per_mile', label: 'Per mile', unit: '$/mile' },
+  { id: 'flat', label: 'Flat per load', unit: '$/load' },
+]
+
+export interface DriverPay {
+  driver_id: string
+  org_id: string
+  pay_type: PayType
+  pay_rate: number
+  /** Deductions for every settlement; auto=false means add with one click instead */
+  recurring: { description: string; amount: number; auto?: boolean; share?: number }[]
+  /** Owner-operator: paid as the truck (truck net pay) */
+  owner_operator: boolean
+  /** Per-mile pay also covers deadhead miles (no longer used) */
+  pay_deadhead: boolean
+  /** Dispatch fee taken off the load rate before percent pay */
+  dispatch_fee_pct: number
+  /** Dispatcher's commission, % of the load rate (office only) */
+  dispatcher_commission_pct: number
+  /** Driver is paid this many days after the pay period ends (0 = not set) */
+  pay_terms_days: number
+  /** Show each load's rate on the driver's statement */
+  show_rate: boolean
+  updated_by: string | null
+  updated_at: string
+}
+
+export interface SettlementLine {
+  kind: 'load' | 'add' | 'deduct'
+  load_id?: string
+  description: string
+  /** Loaded miles */
+  miles?: number | null
+  /** Deadhead (empty) miles */
+  dh_miles?: number | null
+  /** Load rate (gross before fees); only when shown to the driver */
+  rate?: number | null
+  pickup_date?: string | null
+  delivery_date?: string | null
+  /** Shared expense: the full expense; `amount` is the driver's part */
+  total?: number | null
+  /** Shared expense: the driver's % of `total` (the truck pays the rest) */
+  share?: number | null
+  /** Extra pay that is a reimbursement (non-taxable), e.g. lumper paid by the driver */
+  nontaxable?: boolean
+  /** Date of an extra pay or deduction line */
+  date?: string | null
+  note?: string | null
+  amount: number
+}
+
+export type SettlementStatus = 'Draft' | 'Issued' | 'Paid' | 'Void'
+
+export interface Settlement {
+  id: string
+  org_id: string
+  driver_id: string
+  number: string
+  period_start: string
+  period_end: string
+  status: SettlementStatus
+  pay_type: PayType
+  pay_rate: number
+  pay_deadhead: boolean
+  dispatch_fee_pct: number
+  pay_due: string | null
+  truck: string | null
+  run_id: string | null
+  emailed_at?: string | null
+  emailed_to?: string | null
+  lines: SettlementLine[]
+  gross: number
+  deductions: number
+  net: number
+  notes: string | null
+  issued_at: string | null
+  paid_at: string | null
+  created_by: string | null
+  created_at: string
+}
+
+export interface SettlementRun {
+  id: string
+  org_id: string
+  number: number
+  period_start: string
+  period_end: string
+  status: 'Open' | 'Posted'
+  notes: string | null
+  posted_at: string | null
+  posted_by: string | null
   created_by: string | null
   created_at: string
 }

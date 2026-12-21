@@ -28,6 +28,7 @@ import { Compliance, useComplianceAlerts } from './office/Compliance'
 import { Invoices, isOverdue, useInvoices } from './office/Invoices'
 import { AccountingSettings, Collections, Factoring } from './office/Accounting'
 import { Dashboard } from './office/Dashboard'
+import { Settlements } from './office/Settlements'
 import { Logo } from './ui/ui'
 import { ThemeSelect } from './ui/ThemeSelect'
 
@@ -55,6 +56,7 @@ const PAGES: Page[] = [
   { id: 'invoices', label: 'Invoices', group: 'Accounting', roles: ['owner', 'dispatcher'], access: 'accounting', render: () => <Invoices /> },
   { id: 'factoring', label: 'Factoring', group: 'Accounting', roles: ['owner', 'dispatcher'], access: 'accounting', render: () => <Factoring /> },
   { id: 'collections', label: 'Collections', group: 'Accounting', roles: ['owner', 'dispatcher'], access: 'accounting', render: () => <Collections /> },
+  { id: 'settlements', label: 'Driver settlements', group: 'Accounting', roles: ['owner'], access: 'accounting', render: () => <Settlements /> },
   { id: 'invoice-settings', label: 'Invoice settings', group: 'Accounting', roles: ['owner', 'dispatcher'], access: 'accounting', render: () => <AccountingSettings /> },
   { id: 'drivers', label: 'Drivers', group: 'People', roles: ['owner', 'dispatcher'], access: 'safety', render: () => <Drivers /> },
   { id: 'compliance', label: 'Compliance', group: 'People', roles: ['owner', 'dispatcher'], access: 'safety', render: (go) => <Compliance go={go} /> },
