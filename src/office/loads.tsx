@@ -20,6 +20,7 @@ import { useOffice } from './OfficeContext'
 import { LoadInvoiceButton } from './Invoices'
 import { parseRate, saveLoadRate, useLoadRate } from '../lib/rates'
 import { money } from '../lib/invoicePdf'
+import { GUESS_LABELS, parseRateCon, pdfLines } from '../lib/ratecon'
 
 /** Loads visible in the current scope (owner: all; dispatcher: own; view-as: that dispatcher's). */
 export function useScopedLoads() {
@@ -255,6 +256,44 @@ export function NewLoadModal({ onClose, onCreated }: { onClose: () => void; onCr
   const [rate, setRate] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [rc, setRc] = useState<File | null>(null)
+  const [reading, setReading] = useState<'idle' | 'reading' | 'done' | 'notext'>('idle')
+  const [filled, setFilled] = useState<string[]>([])
+  const [autoRate, setAutoRate] = useState<string | null>(null)
+
+  /** Read a rate confirmation PDF and fill in whatever is still empty. */
+  async function chooseRc(f: File | null) {
+    setRc(f)
+    setFilled([])
+    setReading('idle')
+    if (!f) return
+    if (f.type !== 'application/pdf' && !f.name.toLowerCase().endsWith('.pdf')) return setReading('notext')
+    setReading('reading')
+    try {
+      const lines = await pdfLines(f)
+      if (lines.join(' ').replace(/\s/g, '').length < 40) return setReading('notext')
+      const { rate: foundRate, ...guess } = parseRateCon(lines)
+      const labels: string[] = []
+      const next = { ...draft }
+      for (const [k, v] of Object.entries(guess) as [keyof typeof guess, string][]) {
+        if (v && !String(next[k] ?? '').trim()) {
+          next[k] = v as never
+          labels.push(GUESS_LABELS[k])
+        }
+      }
+      setDraft(next)
+      if (foundRate && !rate.trim()) {
+        setRate(foundRate)
+        setAutoRate(foundRate)
+        labels.push(GUESS_LABELS.rate)
+      }
+      setFilled(labels)
+      setReading('done')
+    } catch {
+      setReading('notext')
+    }
+  }
+
   async function submit(e: FormEvent) {
     e.preventDefault()
     if (Number.isNaN(parseRate(rate))) return setErr('The rate must be a number, like 2450 or 2450.00.')
@@ -270,10 +309,11 @@ export function NewLoadModal({ onClose, onCreated }: { onClose: () => void; onCr
       return setErr(errorMessage(error))
     }
     try {
+      if (rc) await uploadLoadDoc(me.org_id, data.id, 'RC', rc, rc.name)
       if (rate.trim()) await saveLoadRate(me.org_id, data.id, rate)
     } catch (e2) {
       setBusy(false)
-      return setErr(`Load created, but the rate wasn't saved: ${errorMessage(e2)}`)
+      return setErr(`Load ${data.load_no} was created, but ${rc ? 'the rate confirmation or rate' : 'the rate'} wasn't saved: ${errorMessage(e2)}. Open the load to add it.`)
     }
     setBusy(false)
     onCreated?.(data)
@@ -282,16 +322,49 @@ export function NewLoadModal({ onClose, onCreated }: { onClose: () => void; onCr
   return (
     <Modal title="New load" onClose={onClose} wide>
       <form className="stack" onSubmit={submit}>
+        <div className="card pad stack" style={{ gap: 6 }}>
+          {!rc ? (
+            <label style={{ cursor: 'pointer' }}>
+              <span className="pill burg" style={{ fontSize: 13, padding: '6px 14px' }}>
+                Upload rate confirmation (optional)
+              </span>
+              <span className="muted small-text"> Fills in the form for you and saves the PDF on the load.</span>
+              <input type="file" accept=".pdf,image/*" hidden onChange={(e) => void chooseRc(e.target.files?.[0] ?? null)} />
+            </label>
+          ) : (
+            <div className="row between">
+              <span>
+                Rate confirmation: <b>{rc.name}</b>
+              </span>
+              <button type="button" className="small ghost" onClick={() => void chooseRc(null)}>
+                Remove
+              </button>
+            </div>
+          )}
+          {reading === 'reading' && <div className="note">Reading the rate confirmation…</div>}
+          {reading === 'done' && filled.length > 0 && (
+            <div className="notice">
+              Filled in {filled.length} field{filled.length > 1 ? 's' : ''}: {filled.join(', ')}. <b>Check each one</b> against
+              the rate confirmation before creating the load.
+            </div>
+          )}
+          {reading === 'done' && filled.length === 0 && (
+            <div className="note">Couldn't recognize any fields in this document. Fill them in yourself; the file is still saved on the load.</div>
+          )}
+          {reading === 'notext' && (
+            <div className="note">This file is a scan or photo, so it can't be read automatically. Fill in the form; the file is still saved on the load.</div>
+          )}
+        </div>
         <LoadFields value={draft} onChange={setDraft} />
         <div className="grid2">
-          <RateField value={rate} onChange={setRate} />
+          <RateField value={rate} onChange={setRate} auto={autoRate !== null && rate === autoRate} />
         </div>
         {err && <p className="error">{err}</p>}
         <div className="actions">
           <button type="button" className="ghost" onClick={onClose}>
             Cancel
           </button>
-          <button className="primary" disabled={busy}>
+          <button className="primary" disabled={busy || reading === 'reading'}>
             {busy ? 'Creating…' : 'Create load'}
           </button>
         </div>
