@@ -68,7 +68,7 @@ export function Factoring() {
       />
       <div className="row">
         <div className="card pad" style={{ minWidth: 190 }}>
-          <div className="muted small-text">Ready to factor ({ready.length})</div>
+          <div className="muted small-text">Ready to factor ({ready.length} {ready.length === 1 ? 'invoice' : 'invoices'})</div>
           <b style={{ fontSize: 22 }}>{money(sum(ready))}</b>
         </div>
         <div className="card pad" style={{ minWidth: 190 }}>
@@ -76,7 +76,7 @@ export function Factoring() {
           <b style={{ fontSize: 22 }}>{money(pendingBills.reduce((a, b) => a + Number(b.total), 0))}</b>
         </div>
         <div className="card pad" style={{ minWidth: 190 }}>
-          <div className="muted small-text">Factored this month ({thisMonth.length} bills of sale)</div>
+          <div className="muted small-text">Factored this month ({thisMonth.length} {thisMonth.length === 1 ? 'bill' : 'bills'} of sale)</div>
           <b style={{ fontSize: 22 }}>{money(thisMonth.reduce((a, b) => a + Number(b.total), 0))}</b>
         </div>
       </div>
