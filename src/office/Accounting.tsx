@@ -19,7 +19,7 @@ import {
 } from './Invoices'
 
 function useAccounting() {
-  const { loads } = useScopedLoads()
+  const { loads } = useScopedLoads('accounting')
   const { rows: invoices } = useInvoices()
   const { rows: bills } = useLive<BillOfSale>(['bills_of_sale'], () =>
     supabase.from('bills_of_sale').select('*').order('created_at', { ascending: false }),
@@ -170,7 +170,7 @@ const BUCKETS: [string, (d: number) => boolean][] = [
 ]
 
 export function Collections() {
-  const { readOnly, canEdit } = useOffice()
+  const { readOnly, canBill } = useOffice()
   const settings = useInvoiceSettings()
   const { mine, loadOf } = useAccounting()
   const [withFactored, setWithFactored] = useState(false)
@@ -243,7 +243,7 @@ export function Collections() {
                     .map((i) => {
                       const late = daysPastDue(i.due_date)
                       const l = loadOf(i.load_id)
-                      const can = !readOnly && !!l && canEdit(l.dispatcher_id)
+                      const can = !readOnly && !!l && canBill(l.dispatcher_id)
                       return (
                         <tr key={i.id}>
                           <td>

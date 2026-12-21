@@ -423,7 +423,8 @@ interface Invite {
 }
 
 export function Drivers() {
-  const { drivers, scope, readOnly, canEdit, nameOf, people, isOwner, setActAs, me } = useOffice()
+  const { drivers, scopeFor, readOnly, canEdit, canEditDriver, nameOf, people, isOwner, setActAs, me } = useOffice()
+  const scope = scopeFor('safety')
   const shown = drivers.filter((d) => !scope || d.dispatcher_id === scope)
   const [edit, setEdit] = useState<Driver | 'new' | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -465,7 +466,8 @@ export function Drivers() {
         title="Drivers"
         sub="Your roster. Invite drivers to the RoadHand driver app, or open their view to act for them."
         actions={
-          !readOnly && (
+          !readOnly &&
+          me.role !== 'staff' && (
             <button className="primary" onClick={() => setEdit('new')}>
               + Add driver
             </button>
@@ -543,15 +545,15 @@ export function Drivers() {
                       <span className={d.status === 'Active' ? 'pill ok' : 'pill'}>{d.status}</span>
                     </td>
                     <td className="nowrap">
+                      {canEditDriver(d.dispatcher_id) && !readOnly && (
+                        <button className="small" onClick={() => setEdit(d)}>
+                          Edit
+                        </button>
+                      )}{' '}
                       {editable && (
-                        <>
-                          <button className="small" onClick={() => setEdit(d)}>
-                            Edit
-                          </button>{' '}
-                          <button className="small primary" onClick={() => setActAs(d.id)}>
-                            Driver view
-                          </button>
-                        </>
+                        <button className="small primary" onClick={() => setActAs(d.id)}>
+                          Driver view
+                        </button>
                       )}
                     </td>
                   </tr>

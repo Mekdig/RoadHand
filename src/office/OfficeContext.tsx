@@ -2,7 +2,7 @@ import { createContext, useContext, useMemo, useState, type ReactNode } from 're
 import { useAuth } from '../auth/AuthProvider'
 import { supabase } from '../lib/supabase'
 import { useLive } from '../lib/useLive'
-import type { Driver, OrgSettings, Profile } from '../lib/types'
+import type { Access, Driver, OrgSettings, Profile } from '../lib/types'
 
 interface OfficeState {
   me: Profile
@@ -25,6 +25,14 @@ interface OfficeState {
   readOnly: boolean
   /** Can the current user edit records belonging to this dispatcher? */
   canEdit: (dispatcherId: string) => boolean
+  /** Accounting or Safety access (owners always; dispatchers and staff when given) */
+  has: (a: Access) => boolean
+  /** Whose data an Accounting or Safety screen shows: null = the whole carrier */
+  scopeFor: (a: Access) => string | null
+  /** Can the current user invoice this dispatcher's loads? */
+  canBill: (dispatcherId: string) => boolean
+  /** Can the current user edit this dispatcher's drivers (Safety can edit any)? */
+  canEditDriver: (dispatcherId: string) => boolean
 }
 
 const Ctx = createContext<OfficeState | null>(null)
@@ -45,7 +53,9 @@ export function OfficeProvider({ children }: { children: ReactNode }) {
   const value = useMemo<OfficeState>(() => {
     const byId = new Map(people.map((p) => [p.id, p.name]))
     const dById = new Map(drivers.map((d) => [d.id, d.name]))
-    const scope = viewAs ?? (isOwner ? null : me.id)
+    const scope = viewAs ?? (isOwner || me.role === 'staff' ? null : me.id)
+    const has = (a: Access) => isOwner || ((me.role === 'dispatcher' || me.role === 'staff') && !!me.access?.includes(a))
+    const canEdit = (dispatcherId: string) => !viewAs && (isOwner || dispatcherId === me.id)
     return {
       me,
       isOwner,
@@ -62,7 +72,11 @@ export function OfficeProvider({ children }: { children: ReactNode }) {
       setActAs,
       scope,
       readOnly: !!viewAs,
-      canEdit: (dispatcherId) => !viewAs && (isOwner || dispatcherId === me.id),
+      canEdit,
+      has,
+      scopeFor: (a) => (!viewAs && has(a) ? null : scope),
+      canBill: (d) => canEdit(d) || (!viewAs && has('accounting')),
+      canEditDriver: (d) => canEdit(d) || (!viewAs && has('safety')),
     }
   }, [people, drivers, settingsRows, reloadSettings, viewAs, actAs, isOwner, me])
 

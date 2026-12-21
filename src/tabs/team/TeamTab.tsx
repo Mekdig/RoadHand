@@ -10,6 +10,7 @@ interface Invite {
   email: string
   name: string
   role: string
+  access?: string[]
   token: string
   status: 'Pending' | 'Accepted' | 'Revoked'
   created_at: string
@@ -20,10 +21,25 @@ function fmtDate(iso: string) {
   return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
+type InviteKind = 'driver' | 'dispatcher' | 'accounting' | 'safety' | 'accounting+safety'
+const STAFF_ACCESS: Partial<Record<InviteKind, string[]>> = {
+  accounting: ['accounting'],
+  safety: ['safety'],
+  'accounting+safety': ['accounting', 'safety'],
+}
+
+/** "Accounting", "Safety", "Accounting + Safety", or the plain role */
+export function roleLabel(role: string, access?: string[] | null) {
+  const extra = (access ?? []).map((a) => a[0].toUpperCase() + a.slice(1)).join(' + ')
+  if (role === 'staff') return extra || 'Staff'
+  const base = role[0].toUpperCase() + role.slice(1)
+  return extra && role === 'dispatcher' ? `${base} + ${extra}` : base
+}
+
 export function TeamTab() {
   const { profile } = useAuth()
   const { drivers, people, isOwner, scope } = useOffice()
-  const [role, setRole] = useState<'driver' | 'dispatcher'>('driver')
+  const [role, setRole] = useState<InviteKind>('driver')
   const [driverPick, setDriverPick] = useState<string>('new')
   const [phone, setPhone] = useState('')
   const [assignTo, setAssignTo] = useState<string>('')
@@ -60,6 +76,8 @@ export function TeamTab() {
     (d) => !d.profile_id && !pendingDriverIds.has(d.id) && (isOwner || d.dispatcher_id === profile?.id) && (!scope || d.dispatcher_id === scope),
   )
   const asDispatcher = role === 'dispatcher' && isOwner
+  const staffAccess = isOwner ? STAFF_ACCESS[role] : undefined
+  const driverInvite = !asDispatcher && !staffAccess
 
   function pickDriver(id: string) {
     setDriverPick(id)
@@ -77,7 +95,7 @@ export function TeamTab() {
     const cleanEmail = email.trim().toLowerCase()
     try {
       let driverId: string | null = null
-      if (!asDispatcher) {
+      if (driverInvite) {
         if (driverPick === 'new') {
           const { data: d, error: dErr } = await supabase
             .from('drivers')
@@ -103,7 +121,8 @@ export function TeamTab() {
           org_id: profile!.org_id,
           name: name.trim(),
           email: cleanEmail,
-          role: asDispatcher ? 'dispatcher' : 'driver',
+          role: asDispatcher ? 'dispatcher' : staffAccess ? 'staff' : 'driver',
+          access: staffAccess ?? [],
           driver_id: driverId,
           invited_by: profile!.id,
         })
@@ -162,7 +181,10 @@ export function TeamTab() {
     <section className="team">
       <div>
         <h1>Team</h1>
-        <p className="muted">Invite drivers and dispatchers. Choose the role, and RoadHand emails them a link for that kind of account.</p>
+        <p className="muted">
+          Invite drivers, dispatchers, or optional Accounting and Safety staff. Choose the role, and RoadHand emails them a link
+          for that kind of account. Owners always see Accounting and Safety too.
+        </p>
       </div>
 
       <form className="card invite-form" onSubmit={sendInvite}>
@@ -171,17 +193,24 @@ export function TeamTab() {
           <label>
             Invite as
             <select
-              value={asDispatcher ? 'dispatcher' : 'driver'}
+              value={isOwner ? role : 'driver'}
               onChange={(e) => {
-                setRole(e.target.value as 'driver' | 'dispatcher')
+                setRole(e.target.value as InviteKind)
                 pickDriver('new')
               }}
             >
               <option value="driver">Driver (phone app)</option>
-              {isOwner && <option value="dispatcher">Dispatcher (office)</option>}
+              {isOwner && (
+                <>
+                  <option value="dispatcher">Dispatcher (office)</option>
+                  <option value="accounting">Accounting only</option>
+                  <option value="safety">Safety only</option>
+                  <option value="accounting+safety">Accounting + Safety</option>
+                </>
+              )}
             </select>
           </label>
-          {!asDispatcher && (
+          {driverInvite && (
             <label>
               Driver
               <select value={driverPick} onChange={(e) => pickDriver(e.target.value)}>
@@ -211,7 +240,7 @@ export function TeamTab() {
             />
           </label>
         </div>
-        {!asDispatcher && driverPick === 'new' && (
+        {driverInvite && driverPick === 'new' && (
           <div className="row">
             <label>
               Phone (optional)
@@ -235,12 +264,14 @@ export function TeamTab() {
         <p className="muted small-text">
           {asDispatcher
             ? 'They get an email with a link to create a dispatcher account for your carrier.'
-            : 'They get an email with a link to create their driver account. It opens the RoadHand driver app on their phone.'}
+            : staffAccess
+              ? `They get a link to create an account that only sees ${roleLabel('staff', staffAccess)}. Optional: you can keep doing this from your own account instead.`
+              : 'They get an email with a link to create their driver account. It opens the RoadHand driver app on their phone.'}
         </p>
         {emailTaken && <p className="error">That person is already on your team.</p>}
         <div className="actions">
           <button className="primary" type="submit" disabled={busy || emailTaken}>
-            {busy ? 'Sending…' : asDispatcher ? 'Send dispatcher invite' : 'Send driver invite'}
+            {busy ? 'Sending…' : asDispatcher ? 'Send dispatcher invite' : staffAccess ? `Send ${roleLabel('staff', staffAccess)} invite` : 'Send driver invite'}
           </button>
         </div>
 
@@ -272,7 +303,7 @@ export function TeamTab() {
               return (
                 <li key={inv.id} className="card person">
                   <div>
-                    <strong>{inv.name}</strong> <span className="role-pill">{inv.role}</span>{' '}
+                    <strong>{inv.name}</strong> <span className="role-pill">{roleLabel(inv.role, inv.access)}</span>{' '}
                     <span className="muted">{inv.email}</span>
                     <div className={expired ? 'overdue-text small-text' : 'muted small-text'}>
                       {expired ? `Expired ${fmtDate(inv.expires_at)}` : `Expires ${fmtDate(inv.expires_at)}`}
@@ -311,12 +342,45 @@ export function TeamTab() {
                 <div>
                   <strong>{m.name}</strong> <span className="muted">{m.email}</span>
                 </div>
-                <span className="role-pill">{m.role}</span>
+                <div className="row">
+                  <span className="role-pill">{roleLabel(m.role, m.access)}</span>
+                  {isOwner && (m.role === 'dispatcher' || m.role === 'staff') && (
+                    <MemberAccess member={m} onSaved={(p) => setMembers((xs) => xs.map((x) => (x.id === p.id ? p : x)))} />
+                  )}
+                </div>
               </li>
             ))}
           </ul>
         )}
       </div>
     </section>
+  )
+}
+
+/** Owner ticks Accounting / Safety for a dispatcher or staff member. */
+function MemberAccess({ member, onSaved }: { member: Profile; onSaved: (p: Profile) => void }) {
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const current = member.access ?? []
+  async function toggle(a: 'accounting' | 'safety') {
+    const next = current.includes(a) ? current.filter((x) => x !== a) : [...current, a]
+    if (member.role === 'staff' && next.length === 0) return setErr('Staff need Accounting, Safety or both.')
+    setBusy(true)
+    setErr(null)
+    const { data, error } = await supabase.rpc('set_member_access', { p_profile: member.id, p_access: next })
+    setBusy(false)
+    if (error) return setErr(errorMessage(error))
+    onSaved(data as Profile)
+  }
+  return (
+    <span className="row small-text" style={{ gap: 10 }}>
+      {(['accounting', 'safety'] as const).map((a) => (
+        <label key={a} className="check">
+          <input type="checkbox" disabled={busy} checked={current.includes(a)} onChange={() => void toggle(a)} />
+          {a === 'accounting' ? 'Accounting' : 'Safety'}
+        </label>
+      ))}
+      {err && <span className="error">{err}</span>}
+    </span>
   )
 }

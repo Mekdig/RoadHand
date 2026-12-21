@@ -106,13 +106,18 @@ function Bars({ rows, format }: { rows: { label: string; value: number; sub?: st
 
 /* ---------- page ---------- */
 export function Dashboard({ go }: { go: (page: string) => void }) {
-  const { me, isOwner } = useOffice()
-  const views: [View, string][] = [
-    ['dispatch', 'Dispatch'],
-    ...(isOwner ? ([['management', 'Management']] as [View, string][]) : []),
-    ['accounting', 'Accounting'],
-    ['safety', 'Safety'],
-  ]
+  const { me, isOwner, has } = useOffice()
+  const office = me.role === 'owner' || me.role === 'dispatcher'
+  const views = (
+    [
+      ['dispatch', 'Dispatch', office],
+      ['management', 'Management', isOwner],
+      ['accounting', 'Accounting', office || has('accounting')],
+      ['safety', 'Safety', office || has('safety')],
+    ] as [View, string, boolean][]
+  )
+    .filter((v) => v[2])
+    .map(([k, label]) => [k, label] as [View, string])
   const [view, setViewState] = useState<View>(() => {
     try {
       const v = localStorage.getItem(VIEW_KEY) as View | null
@@ -120,7 +125,7 @@ export function Dashboard({ go }: { go: (page: string) => void }) {
     } catch {
       /* storage unavailable */
     }
-    return isOwner ? 'management' : 'dispatch'
+    return isOwner ? 'management' : office ? 'dispatch' : has('accounting') ? 'accounting' : 'safety'
   })
   const setView = (v: View) => {
     setViewState(v)
@@ -149,10 +154,10 @@ export function Dashboard({ go }: { go: (page: string) => void }) {
           ))}
         </div>
       </div>
-      {view === 'dispatch' && <DispatchView go={go} />}
+      {view === 'dispatch' && views.some(([k]) => k === 'dispatch') && <DispatchView go={go} />}
       {view === 'management' && isOwner && <ManagementView go={go} />}
-      {view === 'accounting' && <AccountingView go={go} />}
-      {view === 'safety' && <SafetyView go={go} />}
+      {view === 'accounting' && views.some(([k]) => k === 'accounting') && <AccountingView go={go} />}
+      {view === 'safety' && views.some(([k]) => k === 'safety') && <SafetyView go={go} />}
     </section>
   )
 }
@@ -374,7 +379,7 @@ const AGING: [string, (d: number) => boolean, number][] = [
 ]
 
 function AccountingView({ go }: { go: (page: string) => void }) {
-  const { loads } = useScopedLoads()
+  const { loads } = useScopedLoads('accounting')
   const { rows: all } = useInvoices()
   const { rows: bills } = useLive<BillOfSale>(['bills_of_sale'], () => supabase.from('bills_of_sale').select('*').order('created_at', { ascending: false }))
   const ids = new Set(loads.map((l) => l.id))
@@ -454,7 +459,8 @@ function AccountingView({ go }: { go: (page: string) => void }) {
 
 /* ---------- Safety ---------- */
 function SafetyView({ go }: { go: (page: string) => void }) {
-  const { drivers, scope } = useOffice()
+  const { drivers, scopeFor } = useOffice()
+  const scope = scopeFor('safety')
   const { rows: items } = useComplianceItems()
   const { rows: timeOff } = useLive<DriverTimeOff>(['driver_time_off'], () => supabase.from('driver_time_off').select('*'))
   const mine = drivers.filter((d) => !scope || d.dispatcher_id === scope)

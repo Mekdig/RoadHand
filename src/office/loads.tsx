@@ -3,6 +3,7 @@ import { supabase, errorMessage } from '../lib/supabase'
 import { useLive } from '../lib/useLive'
 import { fmtDate, fmtDateTime, fmtTime, mapsUrl, shortPlace } from '../lib/format'
 import { docUrl, openDoc, uploadLoadDoc } from '../lib/docs'
+import type { Access } from '../lib/types'
 import {
   DOC_LABEL,
   DOC_TYPES,
@@ -23,8 +24,9 @@ import { money } from '../lib/invoicePdf'
 import { GUESS_LABELS, parseRateCon, pdfLines } from '../lib/ratecon'
 
 /** Loads visible in the current scope (owner: all; dispatcher: own; view-as: that dispatcher's). */
-export function useScopedLoads() {
-  const { scope } = useOffice()
+export function useScopedLoads(area?: Access) {
+  const { scope: baseScope, scopeFor } = useOffice()
+  const scope = area ? scopeFor(area) : baseScope
   const live = useLive<Load>(['loads'], () =>
     supabase.from('loads').select('*').order('pickup_date', { ascending: true, nullsFirst: false }),
   )
