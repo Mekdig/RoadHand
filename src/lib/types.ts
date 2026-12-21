@@ -391,6 +391,8 @@ export interface SettlementLine {
 }
 
 export type SettlementStatus = 'Draft' | 'Issued' | 'Paid' | 'Void'
+export const PAY_METHODS = ['ACH', 'Zelle', 'Wire', 'Check', 'Cash', 'Other'] as const
+export type PayMethod = (typeof PAY_METHODS)[number]
 
 export interface Settlement {
   id: string
@@ -411,6 +413,11 @@ export interface Settlement {
   emailed_to?: string | null
   owner_emailed_at?: string | null
   owner_emailed_to?: string | null
+  /** How the driver was paid (ACH by default) */
+  pay_method?: PayMethod
+  /** Paid so far; equals net when paid in full */
+  amount_paid?: number | null
+  paid_on?: string | null
   lines: SettlementLine[]
   gross: number
   deductions: number

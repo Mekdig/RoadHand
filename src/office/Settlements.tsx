@@ -14,6 +14,8 @@ import {
   type SettlementLine,
   type SettlementStatus,
   type SettlementRun,
+  PAY_METHODS,
+  type PayMethod,
 } from '../lib/types'
 import { Empty, Modal, PageHead } from '../ui/ui'
 import { useOffice } from './OfficeContext'
@@ -86,9 +88,10 @@ export function payLabel(p: { pay_type: PayType; pay_rate: number; dispatch_fee_
       : `${money(r)} per load`
 }
 
-function StlPill({ s }: { s: { status: SettlementStatus } }) {
+function StlPill({ s }: { s: { status: SettlementStatus; amount_paid?: number | null } }) {
+  const partly = s.status === 'Issued' && Number(s.amount_paid) > 0
   const cls = s.status === 'Paid' ? 'pill ok' : s.status === 'Issued' ? 'pill warn' : 'pill'
-  const label = s.status === 'Issued' ? 'Issued · unpaid' : s.status
+  const label = partly ? 'Partly paid' : s.status === 'Issued' ? 'Issued · unpaid' : s.status
   return <span className={cls}>{label}</span>
 }
 
@@ -1050,6 +1053,13 @@ function SettlementEditor({
         </div>
         {net < 0 && <p className="notice">Expenses are more than the pay. Check the amounts, or carry part of an expense to the next settlement.</p>}
 
+        {(s.status === 'Issued' || s.status === 'Paid') && !dirty && (
+          <div className="card pad stack" style={{ gap: 6 }}>
+            <b>Payment</b>
+            <PaymentBox key={`${s.status}-${s.amount_paid}`} s={s} />
+          </div>
+        )}
+
         {err && <p className="error">{err}</p>}
         {msg && <p className="notice">{msg}</p>}
 
@@ -1746,7 +1756,7 @@ function RunView({
   const { drivers, readOnly } = useOffice()
   const { org } = useAuth()
   const settings = useInvoiceSettings()
-  const [tab, setTab] = useState<'drivers' | 'summary'>('drivers')
+  const [tab, setTab] = useState<'drivers' | 'payments' | 'summary'>('drivers')
   const [notes, setNotes] = useState(r.notes ?? '')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -1772,6 +1782,7 @@ function RunView({
     .sort((a, b) => (a.s.truck ?? a.d?.truck ?? '').localeCompare(b.s.truck ?? b.d?.truck ?? '', undefined, { numeric: true }))
   const tot = (k: keyof SheetRow) => round2(rows.reduce((a, x) => a + Number(x.row[k]), 0))
   const posted = r.status === 'Posted'
+  const paidTotal = round2(xs.reduce((a, s) => a + (s.status === 'Paid' ? Number(s.amount_paid ?? s.net) : Number(s.amount_paid) || 0), 0))
   const missing = drivers.filter((d) => d.status === 'Active' && !xs.some((s) => s.driver_id === d.id))
   const name = (id: string) => drv(id)?.name ?? 'Driver'
 
@@ -1804,6 +1815,8 @@ function RunView({
     setMsg(`Emailed ${withEmail.length - failed.length} of ${withEmail.length}.${noEmail ? ` ${noEmail} skipped (no email).` : ''}`)
   }
   const owner = useOwnerStatement()
+  const [ownerFor, setOwnerFor] = useState<string | null>(null)
+  const ownerSt = xs.find((s) => s.id === ownerFor)
   async function emailOwners() {
     const ready = xs.filter((s) => (s.status === 'Issued' || s.status === 'Paid') && !payOf(s.driver_id)?.owner_operator && payOf(s.driver_id)?.truck_owner_email)
     if (ready.length === 0) return setErr('No hired drivers with a truck owner email in this pay period.')
@@ -1914,12 +1927,73 @@ function RunView({
         <button className={tab === 'drivers' ? 'on' : ''} onClick={() => setTab('drivers')}>
           Drivers &amp; trucks
         </button>
+        <button className={tab === 'payments' ? 'on' : ''} onClick={() => setTab('payments')}>
+          Payments
+        </button>
         <button className={tab === 'summary' ? 'on' : ''} onClick={() => setTab('summary')}>
           Summary
         </button>
       </div>
 
-      {tab === 'drivers' ? (
+      {tab === 'payments' ? (
+        <div className="card table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Truck</th>
+                <th>Driver</th>
+                <th style={{ textAlign: 'right' }}>Net pay</th>
+                <th style={{ textAlign: 'right' }}>Paid</th>
+                <th style={{ textAlign: 'right' }}>Remaining</th>
+                <th>Payment</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(({ s }) => {
+                const paid = s.status === 'Paid' ? Number(s.amount_paid ?? s.net) : Number(s.amount_paid) || 0
+                return (
+                  <tr key={s.id}>
+                    <td>
+                      <b>{s.truck ?? '—'}</b>
+                    </td>
+                    <td>
+                      {name(s.driver_id)}
+                      <div className="small-text">
+                        <StlPill s={s} />
+                      </div>
+                    </td>
+                    <td style={{ textAlign: 'right' }}>{money(Number(s.net))}</td>
+                    <td style={{ textAlign: 'right' }}>{paid ? money(paid) : ''}</td>
+                    <td style={{ textAlign: 'right', color: Number(s.net) - paid > 0.005 && s.status !== 'Draft' ? 'var(--danger)' : undefined }}>
+                      {s.status === 'Draft' ? '' : money(round2(Math.max(Number(s.net) - paid, 0)))}
+                    </td>
+                    <td>
+                      <PaymentBox key={`${s.id}-${s.status}-${s.amount_paid}`} s={s} compact />
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td colSpan={2}>
+                  <b>Total</b>
+                </td>
+                <td style={{ textAlign: 'right' }}>
+                  <b>{money(round2(xs.reduce((a, s) => a + Number(s.net), 0)))}</b>
+                </td>
+                <td style={{ textAlign: 'right' }}>
+                  <b>{money(paidTotal)}</b>
+                </td>
+                <td style={{ textAlign: 'right' }}>
+                  <b>{money(round2(xs.filter((s) => s.status !== 'Draft').reduce((a, s) => a + Number(s.net), 0) - paidTotal))}</b>
+                </td>
+                <td></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      ) : tab === 'drivers' ? (
         <div className="card table-wrap">
           <table className="dense">
             <thead>
@@ -1945,15 +2019,24 @@ function RunView({
                   <td>
                     <b>{s.truck ?? '—'}</b>
                   </td>
-                  <td>
-                    {name(s.driver_id)}
+                  <td onClick={(e) => e.stopPropagation()}>
+                    <button className="linklike" title="Open the driver's settlement" onClick={() => openSettlement(s.id)}>
+                      {name(s.driver_id)}
+                    </button>
                     <div className="small-text">
                       <StlPill s={s} />
                       {s.emailed_at && <span className="muted" title={`Emailed to ${s.emailed_to}`}> ✉ emailed</span>}
                       {s.owner_emailed_at && <span className="muted" title={`Owner statement emailed to ${s.owner_emailed_to}`}> ✉ owner</span>}
                     </div>
                     <div className="muted small-text">
-                      {!payOf(s.driver_id)?.owner_operator && payOf(s.driver_id)?.truck_owner_name ? `Truck owner: ${payOf(s.driver_id)!.truck_owner_name}` : ''}
+                      {!payOf(s.driver_id)?.owner_operator && payOf(s.driver_id)?.truck_owner_name && (
+                        <>
+                          Truck owner:{' '}
+                          <button className="linklike" title="Open the owner statement" onClick={() => setOwnerFor(s.id)}>
+                            {payOf(s.driver_id)!.truck_owner_name}
+                          </button>
+                        </>
+                      )}
                     </div>
                   </td>
                   <td>{payOf(s.driver_id)?.owner_operator ? '✓' : ''}</td>
@@ -2160,6 +2243,226 @@ function RunView({
             </button>
           ))}
       </div>
+      {ownerSt && (
+        <OwnerView
+          s={ownerSt}
+          driverName={name(ownerSt.driver_id)}
+          pay={payOf(ownerSt.driver_id)}
+          grossOf={(id) => rateOf({ kind: 'load', load_id: id, description: '', amount: 0, rate: ownerSt.lines.find((x) => x.load_id === id)?.rate })}
+          onClose={() => setOwnerFor(null)}
+          openDriver={() => {
+            setOwnerFor(null)
+            openSettlement(ownerSt.id)
+          }}
+        />
+      )}
     </div>
+  )
+}
+
+/** Record how much was paid and how (ACH by default). Full payment marks the settlement Paid. */
+function PaymentBox({ s, compact }: { s: Settlement; compact?: boolean }) {
+  const { readOnly } = useOffice()
+  const net = Number(s.net)
+  const paidSoFar = Number(s.amount_paid) || 0
+  const [method, setMethod] = useState<PayMethod>((s.pay_method as PayMethod) ?? 'ACH')
+  const [full, setFull] = useState(!(s.status === 'Issued' && paidSoFar > 0))
+  const [amount, setAmount] = useState(paidSoFar ? String(paidSoFar) : '')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const date = s.paid_on ? fmtDay(s.paid_on) : ''
+
+  if (s.status === 'Draft' || s.status === 'Void') {
+    return <span className="muted small-text">{s.status === 'Draft' ? 'Issue or post it first' : '—'}</span>
+  }
+  async function save(update: Partial<Settlement>) {
+    setBusy(true)
+    setErr(null)
+    const { error } = await supabase.from('settlements').update(update).eq('id', s.id)
+    setBusy(false)
+    if (error) setErr(errorMessage(error))
+  }
+  if (s.status === 'Paid') {
+    return (
+      <div className={compact ? 'small-text' : ''}>
+        <span className="pill ok">Paid in full</span>{' '}
+        <span className="muted small-text">
+          {money(Number(s.amount_paid ?? net))} · {s.pay_method ?? 'ACH'}
+          {date ? ` · ${date}` : ''}
+        </span>{' '}
+        {!readOnly && (
+          <button className="small" disabled={busy} onClick={() => confirm('Mark this settlement unpaid again?') && void save({ status: 'Issued' })}>
+            Undo
+          </button>
+        )}
+        {err && <div className="error small-text">{err}</div>}
+      </div>
+    )
+  }
+  const n = amount.trim() === '' ? 0 : Number(amount)
+  const remaining = round2(net - (full ? net : Number.isFinite(n) ? n : 0))
+  function record() {
+    if (full) return void save({ status: 'Paid', pay_method: method })
+    if (!Number.isFinite(n) || n <= 0) return setErr('Enter the amount paid, or tick “Full amount paid”.')
+    if (n > net) return setErr('That is more than the net pay.')
+    if (round2(n) === round2(net)) return void save({ status: 'Paid', pay_method: method })
+    void save({ amount_paid: round2(n), pay_method: method })
+  }
+  return (
+    <div className="stack" style={{ gap: 4 }}>
+      {paidSoFar > 0 && (
+        <span className="small-text">
+          Paid so far <b>{money(paidSoFar)}</b> ({s.pay_method}
+          {date ? `, ${date}` : ''}) · <b style={{ color: 'var(--danger)' }}>{money(round2(net - paidSoFar))} remaining</b>
+        </span>
+      )}
+      {!readOnly && (
+        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+          <select aria-label="Payment method" style={{ width: 'auto' }} value={method} onChange={(e) => setMethod(e.target.value as PayMethod)}>
+            {PAY_METHODS.map((m) => (
+              <option key={m}>{m}</option>
+            ))}
+          </select>
+          <label className="row nowrap small-text" style={{ gap: 4, flexDirection: 'row' }}>
+            <input type="checkbox" style={{ width: 'auto' }} checked={full} onChange={(e) => setFull(e.target.checked)} />
+            Full amount paid
+          </label>
+          {!full && (
+            <>
+              <input aria-label="Paid so far ($)" inputMode="decimal" placeholder="Paid so far" style={{ width: 110 }} value={amount} onChange={(e) => setAmount(e.target.value)} />
+              <span className="small-text nowrap">Remaining {money(Math.max(remaining, 0))}</span>
+            </>
+          )}
+          <button className="small primary" disabled={busy} onClick={record}>
+            {busy ? 'Saving…' : 'Record payment'}
+          </button>
+        </div>
+      )}
+      {err && <div className="error small-text">{err}</div>}
+    </div>
+  )
+}
+
+/** The truck owner's side of a hired driver's settlement */
+function OwnerView({
+  s,
+  driverName,
+  pay,
+  grossOf,
+  onClose,
+  openDriver,
+}: {
+  s: Settlement
+  driverName: string
+  pay?: DriverPay
+  grossOf: (id: string | undefined) => number | null
+  onClose: () => void
+  openDriver: () => void
+}) {
+  const { readOnly } = useOffice()
+  const owner = useOwnerStatement()
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const [msg, setMsg] = useState<string | null>(null)
+  const fee = Number(s.dispatch_fee_pct) || 0
+  const loads = s.lines.filter((l) => l.kind === 'load')
+  const gross = round2(loads.reduce((a, l) => a + (grossOf(l.load_id) ?? 0), 0))
+  const dispatch = round2((gross * fee) / 100)
+  const truckExp = s.lines.filter((l) => l.kind === 'deduct' && l.total != null && Number(l.total) - Number(l.amount) > 0)
+  const truckExpTotal = round2(truckExp.reduce((a, l) => a + Number(l.total) - Number(l.amount), 0))
+  const net = round2(gross - dispatch - Number(s.gross) - truckExpTotal)
+  const ownerName = pay?.truck_owner_name ?? 'Truck owner'
+  return (
+    <Modal title={`Owner statement · ${ownerName}${s.truck ? ` · truck ${s.truck}` : ''}`} onClose={onClose} wide>
+      <div className="stack">
+        <span className="muted">
+          {period(s)} · driver{' '}
+          <button className="linklike" onClick={openDriver}>
+            {driverName}
+          </button>{' '}
+          · {s.number}
+          {s.owner_emailed_at ? ` · emailed ${new Date(s.owner_emailed_at).toLocaleDateString()} to ${s.owner_emailed_to}` : ''}
+        </span>
+        <div className="card table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Load</th>
+                <th>Delivered</th>
+                <th style={{ textAlign: 'right' }}>Rate</th>
+                <th style={{ textAlign: 'right' }}>Dispatch ({fee}%)</th>
+                <th style={{ textAlign: 'right' }}>After dispatch</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loads.map((l, i) => {
+                const g = grossOf(l.load_id) ?? 0
+                return (
+                  <tr key={i}>
+                    <td>{l.description}</td>
+                    <td className="small-text">{l.delivery_date ? fmtDay(l.delivery_date) : ''}</td>
+                    <td style={{ textAlign: 'right' }}>{money(g)}</td>
+                    <td style={{ textAlign: 'right' }}>{fee ? `−${money(round2((g * fee) / 100))}` : ''}</td>
+                    <td style={{ textAlign: 'right' }}>{money(round2(g - (g * fee) / 100))}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+        <div className="card pad" style={{ marginLeft: 'auto', minWidth: 300 }}>
+          {(
+            [
+              ['Gross revenue', money(gross)],
+              [`Dispatch fee (${fee}%)`, dispatch ? `−${money(dispatch)}` : money(0)],
+              [`Driver pay (${driverName})`, `−${money(Number(s.gross))}`],
+              ['Truck expenses', truckExpTotal ? `−${money(truckExpTotal)}` : money(0)],
+            ] as [string, string][]
+          ).map(([k, v]) => (
+            <div key={k} className="row between">
+              <span className="muted">{k}</span>
+              <span>{v}</span>
+            </div>
+          ))}
+          {truckExp.map((l, i) => (
+            <div key={i} className="row between muted small-text" style={{ paddingLeft: 12 }}>
+              <span>
+                {l.description} ({round2(100 - Number(l.share ?? 100))}% of {money(Number(l.total))})
+              </span>
+              <span>−{money(round2(Number(l.total) - Number(l.amount)))}</span>
+            </div>
+          ))}
+          <div className="row between" style={{ borderTop: '1px solid var(--line)', marginTop: 6, paddingTop: 6 }}>
+            <b>Truck net</b>
+            <b style={{ fontSize: 20, color: net < 0 ? 'var(--danger)' : 'var(--burg)' }}>{money(net)}</b>
+          </div>
+        </div>
+        {err && <p className="error">{err}</p>}
+        {msg && <p className="notice">{msg}</p>}
+        <div className="actions">
+          <button className="ghost" onClick={() => void owner.download(s, driverName, ownerName, grossOf).catch((e) => setErr(errorMessage(e)))}>
+            Download PDF
+          </button>
+          {!readOnly && (s.status === 'Issued' || s.status === 'Paid') && (
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={async () => {
+                if (!pay?.truck_owner_email) return setErr(`Add the truck owner's email in ${driverName}'s pay setup first.`)
+                if (!confirm(`Email the owner statement to ${ownerName} (${pay.truck_owner_email})?`)) return
+                setBusy(true)
+                setErr(null)
+                const e = await owner.email(s, driverName, ownerName, grossOf)
+                setBusy(false)
+                if (e) setErr(e)
+                else setMsg(`Emailed to ${pay.truck_owner_email}.`)
+              }}
+            >
+              {s.owner_emailed_at ? 'Email truck owner again' : 'Email truck owner'}
+            </button>
+          )}
+        </div>
+      </div>
+    </Modal>
   )
 }

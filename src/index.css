@@ -332,3 +332,7 @@ button.dash-tile:hover { border-color: var(--burg); }
 table.dense th, table.dense td { padding: 8px 6px; }
 table.dense th { white-space: normal; vertical-align: bottom; }
 table.dense td { white-space: nowrap; }
+
+/* Text that works like a link (opens something in the app) */
+button.linklike { background: none; border: 0; padding: 0; color: var(--burg); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; min-height: 0; }
+button.linklike:hover { opacity: 0.8; }
