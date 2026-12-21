@@ -776,7 +776,7 @@ export async function billOfSalePdf(
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(9.5)
   doc.setTextColor(...INK)
-  const statement = `For value received, ${company} sells, assigns and transfers to ${b.factor_name} all of its rights, title and interest in the accounts listed above, totaling ${total}.`
+  const statement = `The ${rows.length === 1 ? 'invoice' : `${rows.length} invoices`} listed above, totaling ${total}, ${rows.length === 1 ? 'is' : 'are'} submitted to ${b.factor_name} for factoring.`
   const st = doc.splitTextToSize(statement, W - 2 * M)
   doc.text(st, M, y)
   // Simple sign-off: carrier name, accounting team, date created
