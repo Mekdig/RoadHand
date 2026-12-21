@@ -54,3 +54,17 @@ export async function fetchInvite(token: string): Promise<InviteInfo | null> {
   if (error || !data || (Array.isArray(data) && data.length === 0)) return null
   return (Array.isArray(data) ? data[0] : data) as InviteInfo
 }
+
+/** Email an invite link through RoadHand. Returns null when sent, or a reason it couldn't be. */
+export async function emailInvite(inviteId: string): Promise<string | null> {
+  const { error } = await supabase.functions.invoke('send-invite', {
+    body: { invite_id: inviteId, app_url: `${window.location.origin}${window.location.pathname}` },
+  })
+  if (!error) return null
+  const ctx = (error as { context?: Response }).context
+  if (ctx && typeof ctx.json === 'function') {
+    const j = await ctx.json().catch(() => null)
+    if (j?.error) return j.error as string
+  }
+  return error.message
+}
