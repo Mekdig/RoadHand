@@ -26,6 +26,8 @@ import { DriverApp } from './driver/DriverApp'
 import { Schedule } from './office/Schedule'
 import { Compliance, useComplianceAlerts } from './office/Compliance'
 import { Invoices, isOverdue, useInvoices } from './office/Invoices'
+import { AccountingSettings, Collections, Factoring } from './office/Accounting'
+import { Dashboard } from './office/Dashboard'
 import { Logo } from './ui/ui'
 import { ThemeSelect } from './ui/ThemeSelect'
 
@@ -39,6 +41,7 @@ interface Page {
 
 // Add new pages here. `roles` controls who sees the page.
 const PAGES: Page[] = [
+  { id: 'dashboard', label: 'Dashboard', group: 'Overview', roles: ['owner', 'dispatcher'], render: (go) => <Dashboard go={go} /> },
   { id: 'monitor', label: 'Status monitor', group: 'Overview', roles: ['owner', 'dispatcher'], render: (go) => <StatusMonitor go={go} /> },
   { id: 'schedule', label: 'Schedule', group: 'Overview', roles: ['owner', 'dispatcher'], render: () => <Schedule /> },
   { id: 'tasks', label: 'Tasks', group: 'Overview', roles: ['owner', 'dispatcher'], render: () => <TasksTab /> },
@@ -47,7 +50,10 @@ const PAGES: Page[] = [
   { id: 'docs', label: 'Document hub', group: 'Loads', roles: ['owner', 'dispatcher'], render: () => <DocumentHub /> },
   { id: 'requests', label: 'Accessory requests', group: 'Loads', roles: ['owner', 'dispatcher'], render: () => <Requests /> },
   { id: 'inbox', label: 'Broker emails', group: 'Loads', roles: ['owner', 'dispatcher'], render: () => <BrokerInbox /> },
-  { id: 'invoices', label: 'Invoices', group: 'Loads', roles: ['owner', 'dispatcher'], render: () => <Invoices /> },
+  { id: 'invoices', label: 'Invoices', group: 'Accounting', roles: ['owner', 'dispatcher'], render: () => <Invoices /> },
+  { id: 'factoring', label: 'Factoring', group: 'Accounting', roles: ['owner', 'dispatcher'], render: () => <Factoring /> },
+  { id: 'collections', label: 'Collections', group: 'Accounting', roles: ['owner', 'dispatcher'], render: () => <Collections /> },
+  { id: 'invoice-settings', label: 'Invoice settings', group: 'Accounting', roles: ['owner', 'dispatcher'], render: () => <AccountingSettings /> },
   { id: 'drivers', label: 'Drivers', group: 'People', roles: ['owner', 'dispatcher'], render: () => <Drivers /> },
   { id: 'compliance', label: 'Compliance', group: 'People', roles: ['owner', 'dispatcher'], render: (go) => <Compliance go={go} /> },
   { id: 'chats', label: 'Chats', group: 'People', roles: ['owner', 'dispatcher'], render: () => <Chats /> },
@@ -100,7 +106,7 @@ function Office() {
   const { me, viewAs, setViewAs, nameOf, actAs, setActAs, drivers } = useOffice()
   const { org, signOut } = useAuth()
   const [pwOpen, setPwOpen] = useState(false)
-  const [page, setPage] = useState('monitor')
+  const [page, setPage] = useState('dashboard')
   const [menuOpen, setMenuOpen] = useState(false)
   const badges = useBadges()
   const pages = PAGES.filter((p) => p.roles.includes(me.role))
