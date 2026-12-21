@@ -1,4 +1,4 @@
-import type { BillOfSale, Invoice, InvoiceSettings, Load } from './types'
+import type { BillOfSale, Invoice, InvoiceSettings, Load, Settlement } from './types'
 
 export const money = (n: number) =>
   n.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 })
@@ -224,7 +224,7 @@ function modern(doc: Doc, autoTable: AutoTable, inv: Invoice, load: Load, s: Set
 }
 
 /** "1200 Commerce St, Dallas, TX 75202" -> "Dallas, TX" */
-function cityState(addr: string) {
+export function cityState(addr: string) {
   const m = addr.match(/([A-Za-z.' -]+),\s*([A-Z]{2})\b(?:\s*\d{5})?\s*$/)
   return m ? `${m[1].trim()}, ${m[2]}` : addr.split(',').slice(-2).join(',').trim() || addr
 }
@@ -801,6 +801,149 @@ export async function billOfSalePdf(
     doc.setFontSize(8)
     doc.setTextColor(...MUTED)
     doc.text(`${company}  ·  Bill of Sale ${b.number}${pages > 1 ? `  ·  Page ${i} of ${pages}` : ''}`, W / 2, H - 32, { align: 'center' })
+  }
+  return doc.output('blob')
+}
+
+/** Driver pay statement. Same header style as the bill of sale. */
+export async function settlementPdf(st: Settlement, driverName: string, s: Settings, carrierName: string) {
+  const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
+  const doc = new jsPDF({ unit: 'pt', format: 'letter' })
+  const W = doc.internal.pageSize.getWidth()
+  const H = doc.internal.pageSize.getHeight()
+  const M = 52
+  const INK: [number, number, number] = [34, 34, 38]
+  const MUTED: [number, number, number] = [128, 120, 124]
+  const ROSE: [number, number, number] = [250, 244, 245]
+  const company = s.company_name || carrierName
+  const companyLines = [...(s.address ?? '').split('\n'), s.phone, s.email].filter(Boolean) as string[]
+  // Built-in PDF fonts have no arrow glyph
+  const clean = (t: string) => t.replace(/\s*→\s*/g, ' to ')
+  const stripe = () => {
+    doc.setFillColor(...BURG)
+    doc.rect(0, 0, 7, H, 'F')
+  }
+  stripe()
+  let y = 46
+  const lh = logoBox(doc, s, M, y, 120, 46)
+  let cy = lh ? y + lh + 16 : y + 10
+  doc.setTextColor(...INK)
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(14)
+  doc.text(company, M, cy)
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(8.5)
+  doc.setTextColor(...MUTED)
+  cy += 14
+  for (const l of companyLines) {
+    doc.text(l, M, cy)
+    cy += 11
+  }
+  doc.setTextColor(...INK)
+  doc.setFontSize(26)
+  doc.text('Settlement', W - M, 74, { align: 'right' })
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(11)
+  doc.setTextColor(...BURG)
+  doc.text(`No. ${st.number}`, W - M, 94, { align: 'right' })
+  if (st.status === 'Paid' || st.status === 'Void') {
+    doc.setFontSize(9)
+    doc.text(st.status === 'Paid' ? `PAID ${day(st.paid_at)}` : 'VOID', W - M, 110, { align: 'right' })
+  }
+
+  y = Math.max(cy, 118) + 16
+  doc.setFillColor(...ROSE)
+  doc.roundedRect(M, y, W - 2 * M, 62, 10, 10, 'F')
+  const cols: [string, string][] = [
+    ['DRIVER', driverName],
+    ['PAY PERIOD', `${day(st.period_start)} - ${day(st.period_end)}`],
+    ['NET PAY', money(Number(st.net))],
+  ]
+  const widths = [0.32, 0.42, 0.26].map((f) => f * (W - 2 * M - 32))
+  let x = M + 16
+  cols.forEach(([k, v], i) => {
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(7.5)
+    doc.setTextColor(...MUTED)
+    doc.text(k, x, y + 22)
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(i === 2 ? 15 : 11)
+    if (i === 2) doc.setTextColor(...BURG)
+    else doc.setTextColor(...INK)
+    doc.text(doc.splitTextToSize(v, widths[i] - 8)[0], x, y + 42)
+    x += widths[i]
+  })
+
+  const table = (startY: number, title: string, rows: string[][], totalLabel: string, total: number, miles: boolean) => {
+    autoTable(doc, {
+      startY,
+      head: [[title, ...(miles ? [{ content: 'MILES', styles: { halign: 'right' as const } }] : []), { content: 'AMOUNT', styles: { halign: 'right' as const } }]],
+      body: rows,
+      foot: [[
+        { content: totalLabel, colSpan: miles ? 2 : 1, styles: { halign: 'right' as const } },
+        { content: money(total), styles: { halign: 'right' as const } },
+      ]],
+      theme: 'plain',
+      styles: { fontSize: 9, cellPadding: { top: 6, bottom: 6, left: 3, right: 3 }, textColor: INK },
+      headStyles: { textColor: BURG, fontStyle: 'bold', fontSize: 7.5 },
+      footStyles: { textColor: INK, fontStyle: 'bold', fontSize: 10 },
+      columnStyles: miles ? { 1: { halign: 'right', cellWidth: 60 }, 2: { halign: 'right', cellWidth: 90 } } : { 1: { halign: 'right', cellWidth: 90 } },
+      margin: { left: M, right: M, top: 40 },
+      willDrawPage: () => stripe(),
+      didDrawCell: (d) => {
+        if (d.section === 'head' && d.column.index === 0) {
+          doc.setDrawColor(...BURG)
+          doc.setLineWidth(1)
+          doc.line(M, d.cell.y + d.cell.height, W - M, d.cell.y + d.cell.height)
+        }
+      },
+    })
+    return (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY
+  }
+
+  const earn = st.lines.filter((l) => l.kind !== 'deduct')
+  const ded = st.lines.filter((l) => l.kind === 'deduct')
+  const showMiles = st.pay_type === 'per_mile' || earn.some((l) => l.miles)
+  y = table(
+    y + 82,
+    'EARNINGS',
+    earn.map((l) => [clean(l.description), ...(showMiles ? [l.miles ? String(l.miles) : ''] : []), money(Number(l.amount))]),
+    'Gross pay',
+    Number(st.gross),
+    showMiles,
+  )
+  if (ded.length) {
+    y = table(y + 18, 'DEDUCTIONS', ded.map((l) => [clean(l.description), money(Number(l.amount))]), 'Total deductions', Number(st.deductions), false)
+  }
+  if (y > H - 140) {
+    doc.addPage()
+    stripe()
+    y = 60
+  }
+  y += 24
+  doc.setFillColor(...ROSE)
+  doc.roundedRect(W - M - 220, y, 220, 40, 8, 8, 'F')
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(10)
+  doc.setTextColor(...INK)
+  doc.text('NET PAY', W - M - 206, y + 25)
+  doc.setFontSize(15)
+  doc.setTextColor(...BURG)
+  doc.text(money(Number(st.net)), W - M - 14, y + 26, { align: 'right' })
+  if (st.notes) {
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(9)
+    doc.setTextColor(...MUTED)
+    doc.text(doc.splitTextToSize(`Notes: ${st.notes}`, W - 2 * M - 240), M, y + 14)
+  }
+
+  const pages = doc.getNumberOfPages()
+  for (let i = 1; i <= pages; i++) {
+    doc.setPage(i)
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(8)
+    doc.setTextColor(...MUTED)
+    doc.text(`${company}  ·  Settlement ${st.number}${pages > 1 ? `  ·  Page ${i} of ${pages}` : ''}`, W / 2, H - 32, { align: 'center' })
   }
   return doc.output('blob')
 }

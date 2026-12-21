@@ -311,3 +311,51 @@ export interface Invoice {
   created_by: string | null
   created_at: string
 }
+
+export type PayType = 'percent' | 'per_mile' | 'flat'
+export const PAY_TYPES: { id: PayType; label: string; unit: string }[] = [
+  { id: 'percent', label: 'Percent of load rate', unit: '%' },
+  { id: 'per_mile', label: 'Per mile', unit: '$/mile' },
+  { id: 'flat', label: 'Flat per load', unit: '$/load' },
+]
+
+export interface DriverPay {
+  driver_id: string
+  org_id: string
+  pay_type: PayType
+  pay_rate: number
+  recurring: { description: string; amount: number }[]
+  updated_by: string | null
+  updated_at: string
+}
+
+export interface SettlementLine {
+  kind: 'load' | 'add' | 'deduct'
+  load_id?: string
+  description: string
+  miles?: number | null
+  amount: number
+}
+
+export type SettlementStatus = 'Draft' | 'Issued' | 'Paid' | 'Void'
+
+export interface Settlement {
+  id: string
+  org_id: string
+  driver_id: string
+  number: string
+  period_start: string
+  period_end: string
+  status: SettlementStatus
+  pay_type: PayType
+  pay_rate: number
+  lines: SettlementLine[]
+  gross: number
+  deductions: number
+  net: number
+  notes: string | null
+  issued_at: string | null
+  paid_at: string | null
+  created_by: string | null
+  created_at: string
+}

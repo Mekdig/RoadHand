@@ -23,8 +23,10 @@ import {
 import { Logo, Modal } from '../ui/ui'
 import { ThemeSelect } from '../ui/ThemeSelect'
 import { ChatRoom } from '../office/pages2'
+import { DEFAULT_SETTINGS, money, saveBlob, settlementPdf } from '../lib/invoicePdf'
+import type { Settlement } from '../lib/types'
 
-type Tab = 'load' | 'docs' | 'requests' | 'chat'
+type Tab = 'load' | 'docs' | 'requests' | 'pay' | 'chat'
 
 /**
  * The driver's phone app. Also used by a dispatcher acting for one of their drivers
@@ -147,8 +149,8 @@ export function DriverApp({ actingFor, onExit }: { actingFor?: Driver; onExit?: 
       </div>
 
       <div className="tabs" style={{ marginBottom: 12 }}>
-        {(['load', 'docs', 'requests', 'chat'] as Tab[])
-          .filter((x) => !(acting && x === 'chat'))
+        {(['load', 'docs', 'requests', 'pay', 'chat'] as Tab[])
+          .filter((x) => !(acting && (x === 'chat' || x === 'pay')))
           .map((x) => (
             <button key={x} className={tab === x ? 'on' : ''} onClick={() => setTab(x)}>
               {t(x)}
@@ -164,6 +166,8 @@ export function DriverApp({ actingFor, onExit }: { actingFor?: Driver; onExit?: 
         <DocsTab driver={driver} loads={loads} current={current} t={t} flash={flash} />
       ) : tab === 'requests' ? (
         <RequestsTab driver={driver} current={current} loads={loads} t={t} flash={flash} />
+      ) : tab === 'pay' ? (
+        <PayTab driver={driver} t={t} flash={flash} />
       ) : (
         <DriverChats me={me} people={people} t={t} />
       )}
@@ -173,6 +177,50 @@ export function DriverApp({ actingFor, onExit }: { actingFor?: Driver; onExit?: 
 }
 
 type T = ReturnType<typeof translator>
+
+/** The driver's own pay statements (issued or paid), read-only. */
+function PayTab({ driver, t, flash }: { driver: Driver; t: T; flash: (m: string) => void }) {
+  const { org } = useAuth()
+  const { rows } = useLive<Settlement>(
+    ['settlements'],
+    () => supabase.from('settlements').select('*').eq('driver_id', driver.id).order('period_end', { ascending: false }),
+    [driver.id],
+  )
+  const shown = rows.filter((s) => s.status === 'Issued' || s.status === 'Paid')
+  if (shown.length === 0) return <div className="card pad muted">{t('pay_none')}</div>
+  return (
+    <div className="stack">
+      {shown.map((s) => (
+        <div key={s.id} className="card pad stack" style={{ gap: 6 }}>
+          <div className="row between">
+            <b>
+              {fmtDate(s.period_start)} – {fmtDate(s.period_end)}
+            </b>
+            <span className={s.status === 'Paid' ? 'pill ok' : 'pill warn'}>{s.status === 'Paid' ? t('pay_paid') : t('pay_issued')}</span>
+          </div>
+          <div className="muted small-text" dir="ltr">
+            {s.number} · {s.lines.filter((l) => l.kind === 'load').length} {t('pay_loads')} · {t('pay_gross')} {money(Number(s.gross))} · {t('pay_ded')} {money(Number(s.deductions))}
+          </div>
+          <div className="row between">
+            <span>
+              {t('pay_net')} <b style={{ fontSize: 20 }} dir="ltr">{money(Number(s.net))}</b>
+            </span>
+            <button
+              className="small"
+              onClick={() =>
+                void settlementPdf(s, driver.name, DEFAULT_SETTINGS, org?.name ?? '')
+                  .then((b) => saveBlob(b, `Settlement ${s.number}.pdf`))
+                  .catch(() => flash(t('error')))
+              }
+            >
+              {t('pay_pdf')}
+            </button>
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
 
 function LoadTab({
   current,
