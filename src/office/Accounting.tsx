@@ -52,9 +52,11 @@ export function Factoring() {
   const pickedInv = ready.filter((i) => picked.includes(i.id))
   const month = localToday().slice(0, 7)
   const thisMonth = bills.filter((b) => {
+    if (b.status === 'Void') return false
     const d = new Date(b.created_at)
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` === month
   })
+  const pendingBills = bills.filter((b) => b.status === 'Pending')
   const toggle = (id: string) => setPicked((xs) => (xs.includes(id) ? xs.filter((x) => x !== id) : [...xs, id]))
   const allPicked = ready.length > 0 && ready.every((i) => picked.includes(i.id))
 
@@ -66,11 +68,15 @@ export function Factoring() {
       />
       <div className="row">
         <div className="card pad" style={{ minWidth: 190 }}>
-          <div className="muted small-text">Ready to factor ({ready.length})</div>
+          <div className="muted small-text">Ready to factor ({ready.length} {ready.length === 1 ? 'invoice' : 'invoices'})</div>
           <b style={{ fontSize: 22 }}>{money(sum(ready))}</b>
         </div>
         <div className="card pad" style={{ minWidth: 190 }}>
-          <div className="muted small-text">Factored this month ({thisMonth.length} bills of sale)</div>
+          <div className="muted small-text">Waiting on the factor ({pendingBills.length} {pendingBills.length === 1 ? 'bill' : 'bills'} of sale)</div>
+          <b style={{ fontSize: 22 }}>{money(pendingBills.reduce((a, b) => a + Number(b.total), 0))}</b>
+        </div>
+        <div className="card pad" style={{ minWidth: 190 }}>
+          <div className="muted small-text">Factored this month ({thisMonth.length} {thisMonth.length === 1 ? 'bill' : 'bills'} of sale)</div>
           <b style={{ fontSize: 22 }}>{money(thisMonth.reduce((a, b) => a + Number(b.total), 0))}</b>
         </div>
       </div>
@@ -126,6 +132,7 @@ export function Factoring() {
                   </td>
                   <td>
                     <b>{i.number}</b>
+                    {i.factor_note && <div className="small-text" style={{ color: 'var(--warn)' }}>{i.factor_note}</div>}
                   </td>
                   <td className="nowrap">
                     {loadOf(i.load_id)?.load_no} <span className="muted small-text">{loadOf(i.load_id)?.ref}</span>
