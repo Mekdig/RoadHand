@@ -10,6 +10,8 @@ import { useOffice } from './OfficeContext'
 import { EmailComposer, useScopedLoads } from './loads'
 
 const QUICK_LINES = ['Linehaul', 'Fuel surcharge', 'Detention', 'Layover', 'Lumper', 'TONU', 'Other']
+/** Charge names shown on the invoice: just the name, no extra details */
+const CHARGES = QUICK_LINES.filter((q) => q !== 'Other')
 
 const today = () => {
   const d = new Date()
@@ -414,7 +416,27 @@ function InvoiceEditor({
                 <tr key={i}>
                   <td>
                     {editable ? (
-                      <input aria-label={`Line ${i + 1} description`} maxLength={200} value={l.description} onChange={(e) => set(i, 'description', e.target.value)} />
+                      <div className="row" style={{ flexWrap: 'nowrap' }}>
+                        <select
+                          aria-label={`Line ${i + 1} charge`}
+                          style={{ width: 'auto' }}
+                          value={CHARGES.includes(l.description) ? l.description : 'Other'}
+                          onChange={(e) => set(i, 'description', e.target.value === 'Other' ? '' : e.target.value)}
+                        >
+                          {QUICK_LINES.map((q) => (
+                            <option key={q}>{q}</option>
+                          ))}
+                        </select>
+                        {!CHARGES.includes(l.description) && (
+                          <input
+                            aria-label={`Line ${i + 1} charge name`}
+                            maxLength={40}
+                            placeholder="Charge name, e.g. Scale ticket"
+                            value={l.description}
+                            onChange={(e) => set(i, 'description', e.target.value)}
+                          />
+                        )}
+                      </div>
                     ) : (
                       l.description
                     )}
@@ -449,7 +471,7 @@ function InvoiceEditor({
           <div className="row">
             <span className="muted small-text">Add line:</span>
             {QUICK_LINES.map((q) => (
-              <button key={q} type="button" className="small" onClick={() => setLines((xs) => [...xs, { description: q, amount: '' }])}>
+              <button key={q} type="button" className="small" onClick={() => setLines((xs) => [...xs, { description: q === 'Other' ? '' : q, amount: '' }])}>
                 + {q}
               </button>
             ))}
@@ -559,7 +581,7 @@ export function InvoiceSettingsCard() {
       issue_date: d, due_date: due, total: 1925.5, notes: f.notes, sent_at: null, paid_at: null, voided_at: null, created_by: null, created_at: d,
       lines: [
         { description: 'Linehaul', amount: 1850 },
-        { description: 'Detention (2 hrs)', amount: 75.5 },
+        { description: 'Detention', amount: 75.5 },
       ],
     }
     const load = {
@@ -651,7 +673,8 @@ export function InvoiceSettingsCard() {
         </div>
         <label>
           Remit payment to (optional)
-          <textarea rows={2} maxLength={500} placeholder="Bank or factoring company details" {...txt('remit_to')} />
+          <textarea rows={3} maxLength={500} placeholder={'Example: Pay by ACH to Your Company LLC\nor mail checks to 123 Main St, City, ST\nor your factoring company\'s remit address'} {...txt('remit_to')} />
+          <small className="muted">Printed at the bottom of every invoice. Leave it empty to hide that section.</small>
         </label>
         <label>
           Default note on invoices

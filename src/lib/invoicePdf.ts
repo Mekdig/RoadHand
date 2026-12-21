@@ -12,13 +12,13 @@ const day = (iso: string | null | undefined) => {
 export const DEFAULT_SETTINGS: Omit<InvoiceSettings, 'org_id'> = {
   company_name: null, address: null, phone: null, email: null, mc_dot: null, logo: null,
   terms_days: 30, prefix: 'INV-', next_number: 1001, remit_to: null, notes: 'Thank you for your business.',
-  layout: 'classic',
+  layout: 'route',
 }
 
 export const LAYOUTS: { id: InvoiceSettings['layout']; label: string; hint: string }[] = [
+  { id: 'route', label: 'Route', hint: 'Light and airy, with a pickup-to-delivery trip line' },
   { id: 'classic', label: 'Classic', hint: 'Color accents, company on the left, details on the right' },
   { id: 'modern', label: 'Modern', hint: 'Bold color header with the amount due up front' },
-  { id: 'route', label: 'Route', hint: 'Light and airy, with a pickup-to-delivery trip line' },
   { id: 'simple', label: 'Simple', hint: 'Black and white, compact, best for printing and fax' },
 ]
 
