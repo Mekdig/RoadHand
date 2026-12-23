@@ -442,3 +442,37 @@ export interface SettlementRun {
   created_by: string | null
   created_at: string
 }
+
+export const EXPENSE_CATEGORIES = [
+  'Insurance',
+  'Fuel',
+  'Truck payment',
+  'Trailer rental',
+  'Repairs & maintenance',
+  'Tires',
+  'ELD & software',
+  'Permits & licenses',
+  'Tolls & scales',
+  'Office payroll',
+  'Office & rent',
+  'Bank & factoring fees',
+  'Taxes',
+  'Other',
+] as const
+export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number]
+export interface CompanyExpense {
+  id: string
+  org_id: string
+  spent_on: string
+  category: ExpenseCategory
+  description: string | null
+  vendor: string | null
+  amount: number
+  /** Truck number, to count it against that truck */
+  truck: string | null
+  /** Repeats every month from spent_on until ends_on */
+  monthly: boolean
+  ends_on: string | null
+  created_by: string | null
+  created_at: string
+}
