@@ -15,7 +15,6 @@ import {
 } from '../lib/types'
 import { Empty, Modal, PageHead, RangeBar } from '../ui/ui'
 import { useOffice } from './OfficeContext'
-import { InvoiceSettingsCard } from './Invoices'
 import { useScopedLoads } from './loads'
 
 /* ---------------- Chats ---------------- */
@@ -774,7 +773,7 @@ export function Settings() {
           </div>
         )}
       </form>
-      <InvoiceSettingsCard />
+      <p className="muted small-text">Invoice settings (company details, layout, terms, numbering, factoring) are under Accounting → Invoice settings.</p>
     </section>
   )
 }

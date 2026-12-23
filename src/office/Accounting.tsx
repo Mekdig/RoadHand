@@ -387,11 +387,11 @@ function ReminderEmail({ invoice: i, load, company, onClose }: { invoice: Invoic
   )
 }
 
-/* ---------------- Invoice settings (same card as in Settings) ---------------- */
+/* ---------------- Invoice settings ---------------- */
 export function AccountingSettings() {
   return (
     <section className="stack">
-      <PageHead title="Invoice settings" sub="Company details, layout, payment terms, numbering and factoring company. Also in Settings." />
+      <PageHead title="Invoice settings" sub="Company details, layout, payment terms, numbering and factoring company." />
       <InvoiceSettingsCard />
     </section>
   )

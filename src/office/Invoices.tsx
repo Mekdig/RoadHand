@@ -1407,9 +1407,9 @@ export function InvoiceSettingsCard() {
         <b>Invoice layout</b>
         <div className="row" role="radiogroup" aria-label="Invoice layout">
           {LAYOUTS.map((l) => (
-            <label key={l.id} className="card pad" style={{ cursor: isOwner ? 'pointer' : 'default', flex: '1 1 180px', borderColor: f.layout === l.id ? 'var(--burg)' : undefined, borderWidth: f.layout === l.id ? 2 : 1 }}>
+            <label key={l.id} className="card pad" style={{ cursor: isOwner ? 'pointer' : 'default', flex: '1 1 180px', borderColor: (f.layout === 'simple' ? 'simple' : 'route') === l.id ? 'var(--burg)' : undefined, borderWidth: (f.layout === 'simple' ? 'simple' : 'route') === l.id ? 2 : 1 }}>
               <span className="check">
-                <input type="radio" name="layout" disabled={!isOwner} checked={f.layout === l.id} onChange={() => setF((x) => ({ ...x, layout: l.id }))} />
+                <input type="radio" name="layout" disabled={!isOwner} checked={(f.layout === 'simple' ? 'simple' : 'route') === l.id} onChange={() => setF((x) => ({ ...x, layout: l.id }))} />
                 <b>{l.label}</b>
               </span>
               <span className="muted small-text">{l.hint}</span>
