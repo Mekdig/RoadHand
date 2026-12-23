@@ -511,3 +511,30 @@ button.linklike:hover { opacity: 0.8; }
 .pl-table tr.big td { font-weight: 800; font-size: 15px; border-top: 2px solid var(--fg); color: var(--burg); }
 .pl-table tr.memo td { color: var(--muted); font-size: 12.5px; }
 .pl-table td:first-child { white-space: nowrap; }
+
+/* ---------- Today ---------- */
+.td-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.td-chip { font-size: 12.5px; font-weight: 700; padding: 5px 11px; border-radius: 99px; }
+.td-chip, .td-tag { background: color-mix(in srgb, currentColor 13%, transparent); }
+.td-chip.red, .td-tag.red { color: var(--danger); }
+.td-chip.blue, .td-tag.blue { color: #3b6fe0; }
+.td-chip.amber, .td-tag.amber { color: var(--warn); }
+.td-chip.gray, .td-tag.gray { color: var(--muted); }
+.td-tag.green { color: var(--ok); }
+.td-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.td-list { border: 1px solid var(--line); border-radius: 14px; background: var(--card); overflow: hidden; }
+.td-head { width: 100%; display: flex; align-items: center; gap: 8px; border: none; border-radius: 0; background: none; padding: 12px 14px; font-weight: 700; font-size: 14.5px; text-align: left; }
+.td-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.td-list.red .td-dot { background: #b42318; } .td-list.blue .td-dot { background: #2f5fd0; }
+.td-list.amber .td-dot { background: #a65a00; } .td-list.gray .td-dot { background: #9a9196; }
+.td-list.red { border-top: 3px solid #b42318; } .td-list.blue { border-top: 3px solid #2f5fd0; }
+.td-list.amber { border-top: 3px solid #d08a2a; } .td-list.gray { border-top: 3px solid #b7aeb2; }
+.td-n { font-size: 11.5px; font-weight: 800; border-radius: 99px; padding: 1px 8px; background: var(--soft); color: var(--muted); }
+.td-caret { margin-left: auto; color: var(--muted); font-size: 13px; }
+.td-row { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--line); }
+.td-av { width: 30px; height: 30px; border-radius: 50%; color: #fff; display: grid; place-items: center; font-size: 11px; font-weight: 800; flex: none; }
+.td-who { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.td-who b { font-size: 13.5px; display: flex; align-items: center; gap: 6px; }
+.td-who span { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.td-tag { font-size: 11px; font-weight: 700; border-radius: 7px; padding: 2px 8px; white-space: nowrap; }
+@media (max-width: 900px) { .td-cols { grid-template-columns: 1fr; } }
