@@ -3,10 +3,12 @@ import { useAuth } from '../auth/AuthProvider'
 import { errorMessage, supabase } from '../lib/supabase'
 import { useLive } from '../lib/useLive'
 import type { DriverTimeOff, Load } from '../lib/types'
-import { buildToday, localNow, type TodayItem } from '../../supabase/functions/_shared/today.ts'
+import { buildToday, clock, localNow, place, when, type TodayItem } from '../../supabase/functions/_shared/today.ts'
 import { Modal } from '../ui/ui'
 import { useOffice } from './OfficeContext'
 import { AlertsPanel } from './Recovery'
+import { wallMin } from './hero/time'
+import { FleetWorking, LiveTicker, NextAppointment, TodayHero, TripProgress, WaitingCards, type Appt, type TickerItem, type Trip } from './hero/TodayHero'
 
 const TZS: [string, string][] = [
   ['America/New_York', 'Eastern'],
@@ -80,6 +82,10 @@ export function Today() {
   const { profile } = useAuth()
   const { rows: loads } = useLive<Load>(['loads'], () => supabase.from('loads').select('*'))
   const { rows: off } = useLive<DriverTimeOff>(['driver_time_off'], () => supabase.from('driver_time_off').select('*'))
+  const [since] = useState(() => new Date(Date.now() - 24 * 3600_000).toISOString())
+  const { rows: history } = useLive<{ load_id: string; status: string; at: string }>(['load_status_history', 'loads'], () =>
+    supabase.from('load_status_history').select('load_id,status,at').gte('at', since).order('at', { ascending: false }).limit(40),
+  )
   const { rows: prefRows } = useLive<Prefs>(['notification_prefs'], () => supabase.from('notification_prefs').select('*'))
   const prefs = prefRows.find((p) => p.profile_id === profile?.id)
   const tz = prefs?.tz ?? 'America/Chicago'
@@ -93,6 +99,49 @@ export function Today() {
   const now = localNow(tz)
   const mine = drivers.filter((d) => !scope || d.dispatcher_id === scope)
   const board = buildToday(mine, loads, off, now.date, now.minutes)
+  const ticker = (() => {
+    const ids = new Set(mine.map((d) => d.id))
+    const byId = new Map(loads.map((l) => [l.id, l]))
+    const name = new Map(mine.map((d) => [d.id, d.name]))
+    const KIND: Record<string, TickerItem['kind']> = { Dispatched: 'Booked', 'At Pickup': 'At pickup', Loaded: 'Loaded', 'At Consignee': 'At delivery', Empty: 'Delivered' }
+    const t = (iso: string) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz })
+    const out: (TickerItem & { ts: string })[] = []
+    for (const h of history) {
+      const l = byId.get(h.load_id)
+      if (!l || !ids.has(l.driver_id) || !KIND[h.status]) continue
+      const where = h.status === 'Empty' || h.status === 'At Consignee' ? place(l.dest) : h.status === 'Dispatched' ? `${place(l.origin)} → ${place(l.dest)}` : place(l.origin)
+      out.push({ key: `${h.load_id}-${h.status}-${h.at}`, kind: KIND[h.status], text: `${name.get(l.driver_id) ?? ''} · ${l.load_no} · ${where}`, at: t(h.at), ts: h.at })
+    }
+    for (const l of loads) {
+      if (!l.trouble || !l.trouble_at || l.trouble_at < since || !ids.has(l.driver_id)) continue
+      out.push({ key: `${l.id}-trouble`, kind: 'Problem', text: `${name.get(l.driver_id) ?? ''} · ${l.load_no} · ${l.trouble}`, at: t(l.trouble_at), ts: l.trouble_at })
+    }
+    return out.sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, 12)
+  })()
+  const active = mine.filter((d) => d.status === 'Active').length
+  const nowW = Date.parse(`${now.date}T00:00:00Z`) / 60000 + now.minutes
+  const byPick = (a: Load, b: Load) => `${a.pickup_date ?? '9999'}${a.pickup_time ?? ''}`.localeCompare(`${b.pickup_date ?? '9999'}${b.pickup_time ?? ''}`)
+  const openOf = (id: string) => loads.filter((l) => l.driver_id === id && l.status !== 'Empty').sort(byPick)[0]
+  const trips: Trip[] = board.route.flatMap((item) => {
+    const l = openOf(item.driver.id)
+    if (!l) return []
+    const toPickup = l.status === 'Dispatched'
+    const start = wallMin(l.pickup_date, l.pickup_time)
+    const end = wallMin(l.delivery_date, l.delivery_time)
+    let progress = toPickup ? 0.03 : 0.5
+    if (!toPickup && start != null && end != null && end > start) progress = Math.min(Math.max((nowW - start) / (end - start), 0.03), 0.97)
+    return [{ item, from: place(l.origin), to: place(l.dest), eta: toPickup ? when(l.pickup_date, l.pickup_time, now.date) : when(l.delivery_date, l.delivery_time, now.date), progress, toPickup }]
+  })
+  const appts: Appt[] = loads
+    .filter((l) => l.status !== 'Empty' && mine.some((d) => d.id === l.driver_id))
+    .map((l) => {
+      const pick = l.status === 'Dispatched'
+      const at = pick ? wallMin(l.pickup_date, l.pickup_time) : wallMin(l.delivery_date, l.delivery_time)
+      const time = pick ? l.pickup_time : l.delivery_time
+      return { key: l.id, driver: mine.find((d) => d.id === l.driver_id)?.name ?? '', kind: (pick ? 'Pickup' : 'Delivery') as Appt['kind'], where: place(pick ? l.origin : l.dest).split(',')[0], clock: time ? clock(time) : when(pick ? l.pickup_date : l.delivery_date, null, now.date), left: at == null ? -1 : at - nowW }
+    })
+    .filter((a) => a.left >= 0)
+    .sort((a, b) => a.left - b.left)
   const day = new Date(now.date + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' })
 
   return (
@@ -100,7 +149,7 @@ export function Today() {
       <div className="row between" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}>
         <div>
           <div className="muted small-text">
-            {day} · {mine.filter((d) => d.status === 'Active').length} drivers{scope ? ' (yours)' : ''}
+            {day} · {active} drivers{scope ? ' (yours)' : ''}
           </div>
           <h1 style={{ margin: 0 }}>Today</h1>
         </div>
@@ -110,20 +159,20 @@ export function Today() {
           </button>
         )}
       </div>
+      <TodayHero board={board} />
+      <LiveTicker items={ticker} />
       <AlertsPanel tz={tz} />
-      <div className="td-chips">
-        <span className="td-chip red">{board.needs.length} need a load</span>
-        <span className="td-chip blue">{board.route.length} on route</span>
-        <span className="td-chip amber">{board.delivering.length} delivering today</span>
-        {board.off.length > 0 && <span className="td-chip gray">{board.off.length} home time</span>}
-      </div>
       <div className="td-cols">
-        <List title="Needs a load" tone="red" items={board.needs} empty="Everyone has a load." />
-        <List title="On route" tone="blue" items={board.route} empty="Nobody on route right now." />
+        <WaitingCards items={board.needs} />
         <div className="stack" style={{ gap: 12 }}>
-          <List title="Delivering today" tone="amber" items={board.delivering} empty="No deliveries today." />
-          {board.off.length > 0 && <List title="Home time" tone="gray" items={board.off} empty="" startOpen={false} />}
+          <NextAppointment appts={appts} />
+          <FleetWorking board={board} active={active} />
         </div>
+        <TripProgress trips={trips} />
+      </div>
+      <div className="td-cols two">
+        <List title="Delivering today" tone="amber" items={board.delivering} empty="No deliveries today." />
+        {board.off.length > 0 && <List title="Home time" tone="gray" items={board.off} empty="" startOpen={false} />}
       </div>
       <p className="muted small-text" style={{ margin: 0 }}>
         A driver needs a load when they're empty, or deliver today with no next load booked. It updates as load statuses change.
