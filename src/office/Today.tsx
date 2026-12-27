@@ -3,11 +3,12 @@ import { useAuth } from '../auth/AuthProvider'
 import { errorMessage, supabase } from '../lib/supabase'
 import { useLive } from '../lib/useLive'
 import type { DriverTimeOff, Load } from '../lib/types'
-import { buildToday, localNow, place, type TodayItem } from '../../supabase/functions/_shared/today.ts'
+import { buildToday, clock, localNow, place, when, type TodayItem } from '../../supabase/functions/_shared/today.ts'
 import { Modal } from '../ui/ui'
 import { useOffice } from './OfficeContext'
 import { AlertsPanel } from './Recovery'
-import { FleetWorking, LiveTicker, TodayHero, type TickerItem } from './hero/TodayHero'
+import { wallMin } from './hero/time'
+import { FleetWorking, LiveTicker, NextAppointment, TodayHero, TripProgress, WaitingCards, type Appt, type TickerItem, type Trip } from './hero/TodayHero'
 
 const TZS: [string, string][] = [
   ['America/New_York', 'Eastern'],
@@ -118,6 +119,29 @@ export function Today() {
     return out.sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, 12)
   })()
   const active = mine.filter((d) => d.status === 'Active').length
+  const nowW = Date.parse(`${now.date}T00:00:00Z`) / 60000 + now.minutes
+  const byPick = (a: Load, b: Load) => `${a.pickup_date ?? '9999'}${a.pickup_time ?? ''}`.localeCompare(`${b.pickup_date ?? '9999'}${b.pickup_time ?? ''}`)
+  const openOf = (id: string) => loads.filter((l) => l.driver_id === id && l.status !== 'Empty').sort(byPick)[0]
+  const trips: Trip[] = board.route.flatMap((item) => {
+    const l = openOf(item.driver.id)
+    if (!l) return []
+    const toPickup = l.status === 'Dispatched'
+    const start = wallMin(l.pickup_date, l.pickup_time)
+    const end = wallMin(l.delivery_date, l.delivery_time)
+    let progress = toPickup ? 0.03 : 0.5
+    if (!toPickup && start != null && end != null && end > start) progress = Math.min(Math.max((nowW - start) / (end - start), 0.03), 0.97)
+    return [{ item, from: place(l.origin), to: place(l.dest), eta: toPickup ? when(l.pickup_date, l.pickup_time, now.date) : when(l.delivery_date, l.delivery_time, now.date), progress, toPickup }]
+  })
+  const appts: Appt[] = loads
+    .filter((l) => l.status !== 'Empty' && mine.some((d) => d.id === l.driver_id))
+    .map((l) => {
+      const pick = l.status === 'Dispatched'
+      const at = pick ? wallMin(l.pickup_date, l.pickup_time) : wallMin(l.delivery_date, l.delivery_time)
+      const time = pick ? l.pickup_time : l.delivery_time
+      return { key: l.id, driver: mine.find((d) => d.id === l.driver_id)?.name ?? '', kind: (pick ? 'Pickup' : 'Delivery') as Appt['kind'], where: place(pick ? l.origin : l.dest).split(',')[0], clock: time ? clock(time) : when(pick ? l.pickup_date : l.delivery_date, null, now.date), left: at == null ? -1 : at - nowW }
+    })
+    .filter((a) => a.left >= 0)
+    .sort((a, b) => a.left - b.left)
   const day = new Date(now.date + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' })
 
   return (
@@ -139,13 +163,16 @@ export function Today() {
       <LiveTicker items={ticker} />
       <AlertsPanel tz={tz} />
       <div className="td-cols">
-        <List title="Needs a load" tone="red" items={board.needs} empty="Everyone has a load." />
-        <List title="On route" tone="blue" items={board.route} empty="Nobody on route right now." />
+        <WaitingCards items={board.needs} />
         <div className="stack" style={{ gap: 12 }}>
+          <NextAppointment appts={appts} />
           <FleetWorking board={board} active={active} />
-          <List title="Delivering today" tone="amber" items={board.delivering} empty="No deliveries today." />
-          {board.off.length > 0 && <List title="Home time" tone="gray" items={board.off} empty="" startOpen={false} />}
         </div>
+        <TripProgress trips={trips} />
+      </div>
+      <div className="td-cols two">
+        <List title="Delivering today" tone="amber" items={board.delivering} empty="No deliveries today." />
+        {board.off.length > 0 && <List title="Home time" tone="gray" items={board.off} empty="" startOpen={false} />}
       </div>
       <p className="muted small-text" style={{ margin: 0 }}>
         A driver needs a load when they're empty, or deliver today with no next load booked. It updates as load statuses change.

@@ -647,3 +647,33 @@ button.primary { box-shadow: 0 6px 14px color-mix(in srgb, var(--burg) 30%, tran
   .th *, .th-scene, .tk-track, .fw-seg, .tk-live i { animation: none !important; }
   .th-sb, .th-sc { display: none; }
 }
+
+/* Waiting for a load tickets */
+.wc, .tp, .na { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.wc-t { display: flex; align-items: stretch; border-radius: 14px; overflow: hidden; background: var(--bg); box-shadow: 3px 3px 8px var(--sh-d), -3px -3px 8px var(--sh-l); }
+.wc-h { flex: none; width: 58px; display: grid; place-items: center; font-weight: 800; font-size: 13px; border-right: 2px dashed color-mix(in srgb, currentColor 40%, transparent); }
+.wc-t.red .wc-h { color: var(--danger); background: color-mix(in srgb, var(--danger) 13%, transparent); }
+.wc-t.amber .wc-h { color: var(--warn); background: color-mix(in srgb, var(--warn) 15%, transparent); }
+.wc-b { display: flex; flex-direction: column; padding: 9px 12px; min-width: 0; }
+.wc-b b { font-size: 13.5px; display: flex; align-items: center; gap: 6px; }
+.wc-b span { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Trip progress */
+.tp-row { display: flex; flex-direction: column; gap: 5px; }
+.tp-top b { font-size: 13.5px; display: flex; align-items: center; gap: 6px; }
+.tp-bar { position: relative; height: 10px; border-radius: 6px; background: var(--bg); box-shadow: inset 2px 2px 4px var(--sh-d), inset -2px -2px 4px var(--sh-l); margin: 6px 0 2px; }
+.tp-bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 6px; background: #3f63c9; animation: tp-grow 1.4s ease-out both; }
+.tp-bar i.pick { background: var(--fw-amber); }
+.tp-truck { position: absolute; top: -6px; width: 24px; height: 22px; border-radius: 7px; background: var(--burg); box-shadow: 0 4px 10px color-mix(in srgb, var(--burg) 40%, transparent), inset 0 2px 0 rgba(255,255,255,.25); animation: tp-ride 1.4s ease-out both; }
+@keyframes tp-grow { from { width: 0; } }
+@keyframes tp-ride { from { left: -12px; } }
+/* Next appointment */
+.na-main { display: flex; align-items: center; gap: 12px; }
+.na-ring { position: relative; width: 52px; height: 52px; flex: none; }
+.na-ring b { position: absolute; inset: 0; display: grid; place-items: center; font: 900 13px Nunito, Inter, sans-serif; }
+.na-arc { transition: stroke-dashoffset 1s ease-out; }
+.na-who { display: flex; flex-direction: column; min-width: 0; }
+.na-who b { font-size: 14px; }
+.na-who span { color: var(--muted); font-size: 12.5px; }
+.td-cols.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 900px) { .td-cols.two { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .tp-bar i, .tp-truck { animation: none !important; } }

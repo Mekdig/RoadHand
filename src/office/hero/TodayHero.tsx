@@ -194,3 +194,127 @@ export function LiveTicker({ items }: { items: TickerItem[] }) {
     </section>
   )
 }
+
+/** "Waiting for a load": one ticket per driver, longest wait first. */
+export function WaitingCards({ items }: { items: TodayItem[] }) {
+  return (
+    <section className="card wc">
+      <div className="row between">
+        <h3>Waiting for a load</h3>
+        <span className="td-n">{items.length}</span>
+      </div>
+      {items.length === 0 ? (
+        <p className="muted small-text">Everyone has a load.</p>
+      ) : (
+        items.map((i) => (
+          <div key={i.driver.id} className={`wc-t ${i.tone}`}>
+            <span className="wc-h">{i.tag}</span>
+            <div className="wc-b">
+              <b>
+                {i.driver.name}
+                {i.driver.truck && <span className="pw-truck">{i.driver.truck}</span>}
+              </b>
+              <span>
+                {i.where} · {i.note}
+              </span>
+            </div>
+          </div>
+        ))
+      )}
+    </section>
+  )
+}
+
+export interface Trip {
+  item: TodayItem
+  from: string
+  to: string
+  eta: string
+  /** 0..1 along the trip */
+  progress: number
+  toPickup: boolean
+}
+
+/** "On route · trip progress": a bar per driver from pickup to delivery. */
+export function TripProgress({ trips }: { trips: Trip[] }) {
+  return (
+    <section className="card tp">
+      <div className="row between">
+        <h3>On route · trip progress</h3>
+        <span className="td-n">{trips.length}</span>
+      </div>
+      {trips.length === 0 ? (
+        <p className="muted small-text">Nobody on route right now.</p>
+      ) : (
+        trips.map((t) => (
+          <div key={t.item.driver.id} className="tp-row">
+            <div className="row between tp-top">
+              <b>
+                {t.item.driver.name}
+                {t.item.driver.truck && <span className="pw-truck">{t.item.driver.truck}</span>}
+              </b>
+              <span className="muted small-text">{t.toPickup ? `Pickup ${t.eta}` : `ETA ${t.eta}`}</span>
+            </div>
+            <div className="tp-bar" role="img" aria-label={`${Math.round(t.progress * 100)}% of the way`}>
+              <i style={{ width: `${Math.max(t.progress * 100, 2)}%` }} className={t.toPickup ? 'pick' : ''} />
+              <span className="tp-truck" style={{ left: `calc(${Math.max(t.progress * 100, 2)}% - 12px)` }} />
+            </div>
+            <div className="row between muted small-text">
+              <span>{t.from}</span>
+              <span>{t.to}</span>
+            </div>
+          </div>
+        ))
+      )}
+    </section>
+  )
+}
+
+export interface Appt {
+  key: string
+  driver: string
+  kind: 'Pickup' | 'Delivery'
+  where: string
+  clock: string
+  /** minutes from now */
+  left: number
+}
+
+/** The next pickup or delivery, with a countdown ring (full ring = 4 hours away). */
+export function NextAppointment({ appts }: { appts: Appt[] }) {
+  const [a, b] = appts
+  const C = 2 * Math.PI * 19
+  const frac = a ? Math.min(a.left / 240, 1) : 0
+  const left = !a ? '' : a.left < 60 ? `${Math.round(a.left)}m` : a.left < 24 * 60 ? `${Math.floor(a.left / 60)}:${String(Math.round(a.left % 60)).padStart(2, '0')}` : `${Math.round(a.left / 1440)}d`
+  return (
+    <section className="card na">
+      <h3>Next appointment</h3>
+      {!a ? (
+        <p className="muted small-text">No upcoming pickups or deliveries.</p>
+      ) : (
+        <>
+          <div className="na-main">
+            <div className="na-ring">
+              <svg viewBox="0 0 48 48" width="52" height="52" role="img" aria-label={`${a.driver} ${a.kind.toLowerCase()} in ${left}`}>
+                <circle cx="24" cy="24" r="19" fill="none" stroke="var(--fw-empty)" strokeWidth="5" />
+                <circle cx="24" cy="24" r="19" fill="none" stroke={a.left < 60 ? 'var(--fw-red)' : '#3f63c9'} strokeWidth="5" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (1 - frac)} transform="rotate(-90 24 24)" className="na-arc" />
+              </svg>
+              <b>{left}</b>
+            </div>
+            <div className="na-who">
+              <b>{a.driver}</b>
+              <span>
+                {a.kind} · {a.where} {a.clock}
+              </span>
+            </div>
+          </div>
+          {b && (
+            <div className="muted small-text">
+              Then {b.driver.split(/\s+/)[0]} · {b.kind.toLowerCase()} {b.clock}
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
