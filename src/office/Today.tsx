@@ -6,6 +6,7 @@ import type { DriverTimeOff, Load } from '../lib/types'
 import { buildToday, localNow, type TodayItem } from '../../supabase/functions/_shared/today.ts'
 import { Modal } from '../ui/ui'
 import { useOffice } from './OfficeContext'
+import { AlertsPanel } from './Recovery'
 
 const TZS: [string, string][] = [
   ['America/New_York', 'Eastern'],
@@ -109,6 +110,7 @@ export function Today() {
           </button>
         )}
       </div>
+      <AlertsPanel tz={tz} />
       <div className="td-chips">
         <span className="td-chip red">{board.needs.length} need a load</span>
         <span className="td-chip blue">{board.route.length} on route</span>
