@@ -10,6 +10,7 @@ import { useOffice } from './OfficeContext'
 import { LoadDetail, useScopedLoads } from './loads'
 import { isOverdue, useInvoices } from './Invoices'
 import { ExpiryPill, useComplianceItems } from './Compliance'
+import { ProfitLoss } from './Profit'
 
 type View = 'dispatch' | 'management' | 'accounting' | 'safety'
 const VIEW_KEY = 'roadhand.dashboardView'
@@ -297,7 +298,46 @@ function DispatchView({ go }: { go: (page: string) => void }) {
 }
 
 /* ---------- Management ---------- */
+const MGMT_KEY = 'roadhand.managementTab'
 function ManagementView({ go }: { go: (page: string) => void }) {
+  const [tab, setTab] = useState<'overview' | 'pnl'>(() => {
+    try {
+      return localStorage.getItem(MGMT_KEY) === 'pnl' ? 'pnl' : 'overview'
+    } catch {
+      return 'overview'
+    }
+  })
+  const pick = (t: 'overview' | 'pnl') => {
+    setTab(t)
+    try {
+      localStorage.setItem(MGMT_KEY, t)
+    } catch {
+      /* private mode */
+    }
+  }
+  return (
+    <div className="stack">
+      <div className="row between" style={{ flexWrap: 'wrap' }}>
+        <div className="seg" style={{ margin: 0 }} role="tablist">
+          <button role="tab" aria-selected={tab === 'overview'} className={tab === 'overview' ? 'on' : ''} onClick={() => pick('overview')}>
+            Overview
+          </button>
+          <button role="tab" aria-selected={tab === 'pnl'} className={tab === 'pnl' ? 'on' : ''} onClick={() => pick('pnl')}>
+            Profit &amp; loss
+          </button>
+        </div>
+        {tab === 'pnl' && (
+          <button className="small ghost" onClick={() => go('expenses')}>
+            Company expenses →
+          </button>
+        )}
+      </div>
+      {tab === 'pnl' ? <ProfitLoss /> : <ManagementOverview go={go} />}
+    </div>
+  )
+}
+
+function ManagementOverview({ go }: { go: (page: string) => void }) {
   const { dispatchers, people, drivers, nameOf } = useOffice()
   const { loads } = useScopedLoads()
   const { rows: invoices } = useInvoices()

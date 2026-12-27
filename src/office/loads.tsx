@@ -18,6 +18,7 @@ import {
 } from '../lib/types'
 import { Empty, Modal, StatusPill } from '../ui/ui'
 import { useOffice } from './OfficeContext'
+import { ProblemButton } from './Recovery'
 import { LoadInvoiceButton } from './Invoices'
 import { parseRate, saveLoadRate, useLoadRate } from '../lib/rates'
 import { money } from '../lib/invoicePdf'
@@ -68,7 +69,14 @@ export function LoadTable({ loads, onOpen }: { loads: Load[]; onOpen: (l: Load) 
                   </span>
                 )}
               </td>
-              <td>{driverName(l.driver_id)}</td>
+              <td>
+                {driverName(l.driver_id)}
+                {l.trouble && l.status !== 'Empty' && (
+                  <span className="td-tag red" style={{ marginLeft: 6 }} title={l.trouble_note ?? undefined}>
+                    🛠 {l.trouble}
+                  </span>
+                )}
+              </td>
               {isOwner && <td>{nameOf(l.dispatcher_id)}</td>}
               <td className="nowrap">
                 {fmtDate(l.pickup_date)} {fmtTime(l.pickup_time)}
@@ -408,6 +416,7 @@ export function LoadDetail({ load, onClose, initialTab = 'details' }: { load: Lo
           </span>
         </div>
         <div className="row">
+          {editable && <ProblemButton load={l} />}
           <LoadInvoiceButton load={l} />
           {editable && !editing && (
             <button className="small" onClick={() => setEditing(true)}>

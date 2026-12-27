@@ -29,6 +29,8 @@ import { Invoices, isOverdue, useInvoices } from './office/Invoices'
 import { AccountingSettings, Collections, Factoring } from './office/Accounting'
 import { Dashboard } from './office/Dashboard'
 import { Settlements } from './office/Settlements'
+import { Expenses } from './office/Expenses'
+import { Today } from './office/Today'
 import { Logo } from './ui/ui'
 import { ThemeSelect } from './ui/ThemeSelect'
 
@@ -45,6 +47,7 @@ interface Page {
 // Add new pages here. `roles` controls who sees the page.
 const PAGES: Page[] = [
   { id: 'dashboard', label: 'Dashboard', group: 'Overview', roles: ['owner', 'dispatcher', 'staff'], render: (go) => <Dashboard go={go} /> },
+  { id: 'today', label: 'Today', group: 'Overview', roles: ['owner', 'dispatcher'], render: () => <Today /> },
   { id: 'monitor', label: 'Status monitor', group: 'Overview', roles: ['owner', 'dispatcher'], render: (go) => <StatusMonitor go={go} /> },
   { id: 'schedule', label: 'Schedule', group: 'Overview', roles: ['owner', 'dispatcher'], access: 'safety', render: () => <Schedule /> },
   { id: 'tasks', label: 'Tasks', group: 'Overview', roles: ['owner', 'dispatcher'], render: () => <TasksTab /> },
@@ -57,6 +60,7 @@ const PAGES: Page[] = [
   { id: 'factoring', label: 'Factoring', group: 'Accounting', roles: ['owner', 'dispatcher'], access: 'accounting', render: () => <Factoring /> },
   { id: 'collections', label: 'Collections', group: 'Accounting', roles: ['owner', 'dispatcher'], access: 'accounting', render: () => <Collections /> },
   { id: 'settlements', label: 'Driver settlements', group: 'Accounting', roles: ['owner'], access: 'accounting', render: () => <Settlements /> },
+  { id: 'expenses', label: 'Company expenses', group: 'Accounting', roles: ['owner'], access: 'accounting', render: () => <Expenses /> },
   { id: 'invoice-settings', label: 'Invoice settings', group: 'Accounting', roles: ['owner', 'dispatcher'], access: 'accounting', render: () => <AccountingSettings /> },
   { id: 'drivers', label: 'Drivers', group: 'People', roles: ['owner', 'dispatcher'], access: 'safety', render: () => <Drivers /> },
   { id: 'compliance', label: 'Compliance', group: 'People', roles: ['owner', 'dispatcher'], access: 'safety', render: (go) => <Compliance go={go} /> },
@@ -69,7 +73,7 @@ const PAGES: Page[] = [
     roles: ['owner', 'dispatcher'],
     render: () => <TeamPage />,
   },
-  { id: 'reports', label: 'Reports', group: 'Records', roles: ['owner', 'dispatcher'], render: () => <Reports /> },
+  { id: 'reports', label: 'Load reports', group: 'Records', roles: ['owner', 'dispatcher'], render: () => <Reports /> },
   { id: 'activity', label: 'Activity', group: 'Records', roles: ['owner', 'dispatcher'], render: () => <Activity /> },
   { id: 'settings', label: 'Settings', group: 'Records', roles: ['owner', 'dispatcher'], render: () => <Settings /> },
 ]
