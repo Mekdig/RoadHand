@@ -44,8 +44,19 @@ function daysPastDue(due: string) {
 export function Factoring() {
   const { readOnly } = useOffice()
   const settings = useInvoiceSettings()
-  const { mine, invoices, bills, loadOf } = useAccounting()
+  const { mine, invoices, bills, loadOf, loads } = useAccounting()
   const [picked, setPicked] = useState<string[]>([])
+  const [err, setErr] = useState<string | null>(null)
+  // Delivered loads that still need an invoice, or whose invoice hasn't been sent
+  const invoiced = new Set(mine.filter((i) => i.status !== 'Void').map((i) => i.load_id))
+  const notInvoiced = loads.filter((l) => l.status === 'Empty' && !invoiced.has(l.id))
+  const drafts = mine.filter((i) => i.status === 'Draft')
+  async function invoiceLoad(id: string) {
+    setErr(null)
+    const { data, error } = await supabase.rpc('create_invoice', { p_load: id })
+    if (error) return setErr(errorMessage(error))
+    setOpen(data as Invoice)
+  }
   const [creating, setCreating] = useState(false)
   const [open, setOpen] = useState<Invoice | null>(null)
   const ready = mine.filter((i) => i.status === 'Sent' && !i.bill_of_sale_id)
@@ -72,8 +83,12 @@ export function Factoring() {
           <b style={{ fontSize: 22 }}>{money(sum(ready))}</b>
         </div>
         <div className="card pad" style={{ minWidth: 190 }}>
+          <div className="muted small-text">Escrow held by the factor</div>
+          <b style={{ fontSize: 22 }}>{money(bills.filter((b) => b.status !== 'Void').reduce((a, b) => a + Number(b.escrow_amount ?? 0), 0))}</b>
+        </div>
+        <div className="card pad" style={{ minWidth: 190 }}>
           <div className="muted small-text">Waiting on the factor ({pendingBills.length} {pendingBills.length === 1 ? 'bill' : 'bills'} of sale)</div>
-          <b style={{ fontSize: 22 }}>{money(pendingBills.reduce((a, b) => a + Number(b.total), 0))}</b>
+          <b style={{ fontSize: 22 }}>{money(pendingBills.reduce((a, b) => a + Number(b.net_amount ?? b.total), 0))}</b>
         </div>
         <div className="card pad" style={{ minWidth: 190 }}>
           <div className="muted small-text">Factored this month ({thisMonth.length} {thisMonth.length === 1 ? 'bill' : 'bills'} of sale)</div>
@@ -93,6 +108,54 @@ export function Factoring() {
             <button className="small primary" onClick={() => setCreating(true)}>
               Create bill of sale
             </button>
+          </div>
+        </div>
+      )}
+
+      {err && <p className="error">{err}</p>}
+      {(notInvoiced.length > 0 || drafts.length > 0) && (
+        <div className="card pad stack">
+          <h3>
+            Delivered, not ready to factor yet ({notInvoiced.length + drafts.length})
+          </h3>
+          <p className="muted small-text">Delivered loads appear here. Invoice them and send the invoice to the broker, then they move to “Ready to factor”.</p>
+          <div className="table-wrap">
+            <table>
+              <tbody>
+                {notInvoiced.map((l) => (
+                  <tr key={l.id}>
+                    <td>
+                      <b>{l.load_no}</b> <span className="muted small-text">{l.ref}</span>
+                    </td>
+                    <td>{l.broker}</td>
+                    <td className="small-text">Delivered{l.delivery_date ? ` ${fmtInvDay(l.delivery_date)}` : ''} · no invoice yet</td>
+                    <td style={{ textAlign: 'right' }}>
+                      {!readOnly && (
+                        <button className="small primary" onClick={() => void invoiceLoad(l.id)}>
+                          Create invoice
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+                {drafts.map((i) => (
+                  <tr key={i.id}>
+                    <td>
+                      <b>{loadOf(i.load_id)?.load_no}</b> <span className="muted small-text">{loadOf(i.load_id)?.ref}</span>
+                    </td>
+                    <td>{i.bill_to_name}</td>
+                    <td className="small-text">
+                      Invoice {i.number} · draft, not sent · {money(Number(i.total))}
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      <button className="small" onClick={() => setOpen(i)}>
+                        Open and send
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}

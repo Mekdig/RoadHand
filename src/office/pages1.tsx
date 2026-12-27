@@ -16,6 +16,8 @@ import {
 } from '../lib/types'
 import { Empty, Modal, PageHead, RangeBar } from '../ui/ui'
 import { useOffice } from './OfficeContext'
+import { PayFields, payDraftFrom, payLabel, payRow, type PayDraft } from './Settlements'
+import type { DriverPay } from '../lib/types'
 import { ExpiryPill, useComplianceAlerts } from './Compliance'
 import { WARN_DAYS, expiryState } from '../lib/compliance'
 import { parseRate, saveLoadRate } from '../lib/rates'
@@ -423,8 +425,13 @@ interface Invite {
 }
 
 export function Drivers() {
-  const { drivers, scopeFor, readOnly, canEdit, canEditDriver, nameOf, people, isOwner, setActAs, me } = useOffice()
+  const { drivers, scopeFor, readOnly, canEdit, canEditDriver, nameOf, people, isOwner, setActAs, me, has } = useOffice()
   const scope = scopeFor('safety')
+  // Pay (incl. dispatch %) is only for the owner and Accounting
+  const canPay = has('accounting')
+  const { rows: payRows } = useLive<DriverPay>(['driver_pay'], () =>
+    canPay ? supabase.from('driver_pay').select('*') : Promise.resolve({ data: [], error: null }),
+  [canPay])
   const shown = drivers.filter((d) => !scope || d.dispatcher_id === scope)
   const [edit, setEdit] = useState<Driver | 'new' | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -488,6 +495,7 @@ export function Drivers() {
                 <th>Phone</th>
                 <th>Truck / trailer</th>
                 <th>CDL / medical</th>
+                {canPay && <th>Pay</th>}
                 {isOwner && <th>Dispatcher</th>}
                 <th>App</th>
                 <th>Status</th>
@@ -525,6 +533,21 @@ export function Drivers() {
                         )}
                       </div>
                     </td>
+                    {canPay && (
+                      <td className="small-text">
+                        {(() => {
+                          const p = payRows.find((x) => x.driver_id === d.id)
+                          return p && Number(p.pay_rate) ? (
+                            <>
+                              {payLabel(p)}
+                              {p.owner_operator && <div className="muted">Owner-operator</div>}
+                            </>
+                          ) : (
+                            <span className="pill warn">Not set</span>
+                          )
+                        })()}
+                      </td>
+                    )}
                     {isOwner && <td>{nameOf(d.dispatcher_id)}</td>}
                     <td className="nowrap">
                       {d.profile_id ? (
@@ -573,7 +596,16 @@ export function Drivers() {
 }
 
 function DriverForm({ driver, onClose }: { driver: Driver | null; onClose: () => void }) {
-  const { me, isOwner, dispatchers } = useOffice()
+  const { me, isOwner, dispatchers, has } = useOffice()
+  // Pay settings: only the owner and Accounting see or set them
+  const canPay = has('accounting')
+  const { rows: payRows, loading: payLoading } = useLive<DriverPay>(
+    ['driver_pay'],
+    () => (canPay && driver ? supabase.from('driver_pay').select('*').eq('driver_id', driver.id) : Promise.resolve({ data: [], error: null })),
+    [driver?.id, canPay],
+  )
+  const [pay, setPay] = useState<PayDraft | null>(null)
+  const payValue = pay ?? payDraftFrom(payRows[0])
   const [d, setD] = useState({
     name: driver?.name ?? '',
     phone: driver?.phone ?? '',
@@ -593,19 +625,31 @@ function DriverForm({ driver, onClose }: { driver: Driver | null; onClose: () =>
   const set = (k: keyof typeof d) => (e: { target: { value: string } }) => setD({ ...d, [k]: e.target.value })
   async function save(e: FormEvent) {
     e.preventDefault()
+    const payRes = canPay && (pay || !driver) ? payRow(payValue) : null
+    if (payRes && 'error' in payRes && (pay || payValue.rate.trim())) return setErr(`Pay: ${payRes.error}`)
     setBusy(true)
     const row = Object.fromEntries(Object.entries(d).map(([k, v]) => [k, typeof v === 'string' && v.trim() === '' ? null : v]))
     if (row.email) row.email = String(row.email).trim().toLowerCase()
     if (row.cdl_state) row.cdl_state = String(row.cdl_state).toUpperCase()
-    const { error } = driver
-      ? await supabase.from('drivers').update(row).eq('id', driver.id)
-      : await supabase.from('drivers').insert({ ...row, org_id: me.org_id })
+    const res = driver
+      ? await supabase.from('drivers').update(row).eq('id', driver.id).select('id').single<{ id: string }>()
+      : await supabase.from('drivers').insert({ ...row, org_id: me.org_id }).select('id').single<{ id: string }>()
+    if (res.error) {
+      setBusy(false)
+      return setErr(errorMessage(res.error))
+    }
+    if (payRes && 'row' in payRes) {
+      const { error } = await supabase.from('driver_pay').upsert({ driver_id: res.data.id, org_id: me.org_id, ...payRes.row })
+      if (error) {
+        setBusy(false)
+        return setErr(`Driver saved, but pay wasn't: ${errorMessage(error)}`)
+      }
+    }
     setBusy(false)
-    if (error) return setErr(errorMessage(error))
     onClose()
   }
   return (
-    <Modal title={driver ? `Edit ${driver.name}` : 'Add driver'} onClose={onClose}>
+    <Modal title={driver ? `Edit ${driver.name}` : 'Add driver'} onClose={onClose} wide={canPay}>
       <form className="stack" onSubmit={save}>
         <div className="grid2">
           <label>
@@ -660,6 +704,15 @@ function DriverForm({ driver, onClose }: { driver: Driver | null; onClose: () =>
         <label>
           Notes<textarea rows={2} value={d.notes} onChange={set('notes')} />
         </label>
+        {canPay && (!driver || !payLoading) && (
+          <fieldset className="card pad stack" style={{ border: '1px solid var(--line)' }}>
+            <legend>
+              <b>Pay</b> <span className="muted small-text">· only the owner and Accounting see this</span>
+            </legend>
+            <p className="muted small-text">Set once at onboarding. Every settlement uses these until you change them.</p>
+            <PayFields value={payValue} onChange={setPay} />
+          </fieldset>
+        )}
         {err && <p className="error">{err}</p>}
         <div className="actions">
           <button type="button" className="ghost" onClick={onClose}>
