@@ -30,6 +30,7 @@ import { AccountingSettings, Collections, Factoring } from './office/Accounting'
 import { Dashboard } from './office/Dashboard'
 import { Settlements } from './office/Settlements'
 import { Expenses } from './office/Expenses'
+import { Today } from './office/Today'
 import { Logo } from './ui/ui'
 import { ThemeSelect } from './ui/ThemeSelect'
 
@@ -46,6 +47,7 @@ interface Page {
 // Add new pages here. `roles` controls who sees the page.
 const PAGES: Page[] = [
   { id: 'dashboard', label: 'Dashboard', group: 'Overview', roles: ['owner', 'dispatcher', 'staff'], render: (go) => <Dashboard go={go} /> },
+  { id: 'today', label: 'Today', group: 'Overview', roles: ['owner', 'dispatcher'], render: () => <Today /> },
   { id: 'monitor', label: 'Status monitor', group: 'Overview', roles: ['owner', 'dispatcher'], render: (go) => <StatusMonitor go={go} /> },
   { id: 'schedule', label: 'Schedule', group: 'Overview', roles: ['owner', 'dispatcher'], access: 'safety', render: () => <Schedule /> },
   { id: 'tasks', label: 'Tasks', group: 'Overview', roles: ['owner', 'dispatcher'], render: () => <TasksTab /> },
