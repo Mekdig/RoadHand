@@ -66,6 +66,12 @@ export interface Load {
   weight: string | null
   /** Loaded miles, for per-mile pay */
   loaded_miles?: number | null
+  /** Needs a new driver: Breakdown, Driver unavailable, Other */
+  trouble?: 'Breakdown' | 'Driver unavailable' | 'Other' | null
+  trouble_note?: string | null
+  trouble_at?: string | null
+  /** Where the truck is when the freight is already on it */
+  trouble_location?: string | null
   status: LoadStatus
   created_at: string
   originals_received_at: string | null
