@@ -73,7 +73,7 @@ const PAGES: Page[] = [
     roles: ['owner', 'dispatcher'],
     render: () => <TeamPage />,
   },
-  { id: 'reports', label: 'Reports', group: 'Records', roles: ['owner', 'dispatcher'], render: () => <Reports /> },
+  { id: 'reports', label: 'Load reports', group: 'Records', roles: ['owner', 'dispatcher'], render: () => <Reports /> },
   { id: 'activity', label: 'Activity', group: 'Records', roles: ['owner', 'dispatcher'], render: () => <Activity /> },
   { id: 'settings', label: 'Settings', group: 'Records', roles: ['owner', 'dispatcher'], render: () => <Settings /> },
 ]
